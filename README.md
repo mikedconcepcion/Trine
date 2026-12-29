@@ -1,6 +1,6 @@
 # Trine
 
-**Run code you didn't write, and decide what it can touch.**
+**Run code you don't trust, without handing it your computer.**
 
 Trine is a sandboxed virtual machine with a compiler inside. You give a program some memory, a list of the things it may
 ask for, and a budget of steps, and it stops when it tries to go past any of them.
@@ -183,11 +183,13 @@ trap 0, answer 42
 copied from Trine, and 45 more that must be refused. It also attacks the loader with damaged programs and compares
 the specification with the source. Fuzzers run random programs both interpreted and compiled, and the two must agree.
 
-| Platform | Version 1.1.0 |
+GitHub runs these tests on three systems after every change. Others may work, but are not tested.
+
+| System | How programs run |
 |---|---|
-| Windows, x86-64 | every test passed |
-| Linux, x86-64 | every test passed (Ubuntu on Windows, clang) |
-| macOS, and arm64 | last tested at 1.0.0; programs run interpreted on arm64, which has no compiler |
+| Windows, x86-64 | interpreted or compiled |
+| Linux, x86-64 | interpreted or compiled |
+| macOS, arm64 (Apple silicon) | interpreted only |
 
 ## Limits to know
 
