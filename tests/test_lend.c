@@ -131,6 +131,7 @@ static Out both(const char *name, const char *src, int lend)
 /* After both(): the compiled run retired at least `min` steps natively. */
 static void native(const char *name, uint64_t min)
 {
+    if (!trine_jit_supported()) { printf("        skip  %s: no code generator on this target\n", name); return; }
     char what[200];
     snprintf(what, sizeof what, "%s: compiled code ran it (%llu native steps, at least %llu)", name,
              (unsigned long long)NATIVE, (unsigned long long)min);

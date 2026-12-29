@@ -550,5 +550,15 @@ void trine_jit_stats(const TrineJit *j, uint32_t *rg, size_t *by)
 /* A stub list that has to track the real one is a drift hazard -- see writes_reg's default-deny -- but the
  * compiler catches this one, which is the difference. */
 const uint32_t *trine_jit_entry_table(const TrineJit *j) { (void)j; return NULL; }
+/* what the tests of the code generator look at: they link here too, ask trine_jit_supported, and stop */
+uint8_t *trine_jit_dbg_code(TrineJit *j) { (void)j; return NULL; }
+size_t trine_jit_dbg_cap(const TrineJit *j) { (void)j; return 0; }
+uint32_t trine_jit_dbg_emitted(const TrineJit *j) { (void)j; return 0; }
+int trine_jit_dbg_bails(const TrineJit *j) { (void)j; return 0; }
+const size_t *trine_jit_dbg_place(const TrineJit *j, int twin)
+{ static const size_t none[6]; (void)j; (void)twin; return none; }
+#ifdef TRINE_TEST_ALLOC_FAIL
+long trine_test_alloc_fail, trine_test_alloc_seen;
+#endif
 
 #endif

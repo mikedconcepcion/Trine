@@ -375,7 +375,7 @@ static void resets_rule(void)
         trine_vm_free(vm);
     }
     check("1,000 resets: trine_vm_resets reads 1,000 interpreted and compiled (the loop native)",
-          n[0] == 1000 && n[1] == 1000 && native >= 3000);
+          n[0] == 1000 && n[1] == 1000 && (native >= 3000 || !trine_jit_supported()));
     trine_jit_free(jit); trine_image_free(img);
 }
 
@@ -402,6 +402,7 @@ static int run_answered(const TrineImage *img, const TrineJit *jit, const char *
 }
 static void native_rule(void)
 {
+    if (!trine_jit_supported()) { printf("  skip  no code generator on this target\n"); return; }
     static const char *const P[] = {
         "host_cached", "host_loop", "host_in_frame", "save_fib", "trap_calldepth", "jit_ra_calldepth",
         "trap_callx_depth", "trap_func", "trap_tailx_neg", "trap_save_full", "trap_save_twice", "trap_falloff",
