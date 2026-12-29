@@ -1,0 +1,69 @@
+; slot registers by loop. Loop A uses three references every pass, so the region caches them (R12-R14)
+; and they are needed throughout A; A also holds nine values, so a planner that took the slots' registers there
+; would overwrite the cached references. `mix` holds loop B, which uses no reference and ends at a `ret` before any
+; use: B may keep its eleven values in R12-R14 too. Loop C uses the references again after the call, through the
+; return point's door, which checks them afresh.
+.mem 4096
+.data a0
+        .i64 1, 2, 3, 4, 5, 6, 7, 8
+.data a1
+        .i64 10, 20, 30, 40, 50, 60, 70, 80
+.data a2
+        .i64 0, 0, 0, 0, 0, 0, 0, 0
+        ldd  r20, a0
+        ldd  r21, a1
+        ldd  r22, a2
+        li   r1, 0               ; byte index
+        li   r8, 64
+        li   r5, 0
+        li   r6, 1
+        li   r7, 0
+        li   r9, 0
+loopa:  ldx.64 r2, r20, r1
+        ldx.64 r3, r21, r1
+        add  r4, r2, r3
+        stx.64 r22, r4, r1
+        add  r5, r5, r4
+        mul  r6, r6, r2
+        xor  r7, r7, r3
+        sub  r9, r9, r2
+        addi r1, r1, 8
+        lt   r10, r1, r8
+        jnz  r10, loopa
+        call mix
+        li   r1, 0
+        li   r11, 0
+loopc:  ldx.64 r2, r22, r1
+        add  r11, r11, r2
+        ldx.64 r3, r20, r1
+        mul  r3, r3, r3
+        stx.64 r21, r3, r1
+        addi r1, r1, 8
+        lt   r10, r1, r8
+        jnz  r10, loopc
+        halt
+mix:    li   r30, 7              ; loop B: eleven values written every pass, no reference
+        li   r31, 1
+        li   r32, 2
+        li   r33, 3
+        li   r34, 4
+        li   r35, 5
+        li   r36, 6
+        li   r37, 7
+        li   r38, 8
+        li   r39, 9
+        li   r40, 10
+loopb:  add  r31, r31, r30
+        xor  r32, r32, r31
+        mul  r33, r33, r30
+        sub  r34, r34, r32
+        add  r35, r35, r33
+        xor  r36, r36, r35
+        add  r37, r37, r34
+        sub  r38, r38, r36
+        add  r39, r39, r37
+        xor  r40, r40, r38
+        addi r30, r30, -1
+        jnz  r30, loopb
+        add  r12, r39, r40
+        ret

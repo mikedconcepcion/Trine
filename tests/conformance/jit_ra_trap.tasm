@@ -1,0 +1,19 @@
+; a loop whose values live in machine registers traps on a later pass: the index walks off the
+; end of a five-word array and the sixth `ldx` traps span. The trap block must write the loop's registers back,
+; so the dump shows the five passes that retired: sum 27, count 5, sum of squares 247, index 40.
+.mem 4096
+.data vals
+        .i64 5, 9, -2, 11, 4
+        ldd  r1, vals
+        li   r2, 0               ; byte index
+        li   r3, 0               ; sum
+        li   r4, 0               ; count
+        li   r5, 1
+        li   r8, 0               ; sum of squares
+loop:   ldx.64 r6, r1, r2        ; pc 6: index 40 is past the end on the sixth pass
+        add  r3, r3, r6
+        add  r4, r4, r5
+        mul  r7, r6, r6
+        add  r8, r8, r7
+        addi r2, r2, 8
+        jmp  loop

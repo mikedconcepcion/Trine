@@ -1,0 +1,25 @@
+;;needs float
+; the values one byte short trap span (9) after the keys pass; op 0 reads no value
+; and the span is checked all the same.
+.mem 4096
+        jmp  go
+go:     ldd  r1, t
+        li   r2, 0
+        li   r3, 2
+        li   r4, 0
+        ldd  r5, k
+        li   r6, 0
+        ldd  r7, v
+        li   r8, 1
+        li   r9, 2
+        li   r10, 0
+        li   r11, 0
+        li   r12, 5
+        vgroup.f64 r1, r5, r9          ; pc 13
+        halt
+.data k
+        .zero 16
+.data v
+        .zero 16
+.data t
+        .zero 40

@@ -1,0 +1,309 @@
+; ---- one line: asm.c's do_line, trim, strip_comment, split_ops ------------------------------------------------
+; A piece of the line is a view [start, end) of LB, never a copy: asm.c's C strings are these views.
+
+; do_line: the line in LB[0, LN), in pass r43.
+do_line:
+        save r8, r15
+        li   r1, 0
+        mov  r2, r41
+        call trim
+        mov  r8, r0                     ; s
+        mov  r9, r1                     ; e
+        mov  r1, r8
+        mov  r2, r9
+        call scan_line                  ; r0 the comment's cut, r1 the first ':', r2 the first '"'
+        mov  r10, r1
+        mov  r11, r2
+        mov  r1, r8
+        mov  r2, r0
+        call trim
+        mov  r9, r1
+        eq   r16, r8, r9
+        jnz  r16, dl_ret                ; nothing left
+        li   r16, 0                     ; a label: a ':' before any '"'
+        lt   r17, r10, r16
+        jnz  r17, dl_mn
+        lt   r17, r11, r16
+        jnz  r17, dl_lab
+        lt   r17, r10, r11
+        jz   r17, dl_mn
+dl_lab: mov  r1, r8
+        mov  r2, r10
+        call trim
+        mov  r12, r0                    ; the name
+        mov  r13, r1
+        eq   r16, r12, r13
+        jnz  r16, dl_mal
+        ldx.8 r17, r40, r12
+        and  r17, r17, r39
+        addi r17, r17, 256
+        ldx.8 r17, r35, r17
+        jz   r17, dl_mal
+        addi r14, r12, 1
+dl_lc:  lt   r16, r14, r13
+        jz   r16, dl_lok
+        ldx.8 r17, r40, r14
+        and  r17, r17, r39
+        addi r17, r17, 512
+        ldx.8 r17, r35, r17
+        jz   r17, dl_ill
+        addi r14, r14, 1
+        jmp  dl_lc
+dl_lok: li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dl_rest
+        mov  r1, r12
+        mov  r2, r13
+        call add_label
+dl_rest: addi r1, r10, 1
+        mov  r2, r9
+        call trim
+        mov  r8, r0
+        mov  r9, r1
+        eq   r16, r8, r9
+        jnz  r16, dl_ret
+dl_mn:  mov  r12, r8                    ; the mnemonic runs to the first space
+dl_ms:  lt   r16, r12, r9
+        jz   r16, dl_me
+        ldx.8 r17, r40, r12
+        and  r17, r17, r39
+        ldx.8 r17, r35, r17
+        jnz  r17, dl_me
+        addi r12, r12, 1
+        jmp  dl_ms
+dl_me:  sub  r13, r12, r8               ; its length, of which 31 are kept (asm.c's mnem[32])
+        li   r16, 31
+        lt   r17, r16, r13
+        jz   r17, dl_m31
+        mov  r13, r16
+dl_m31: ldx.8 r17, r40, r8
+        li   r16, 46                    ; '.': a directive
+        eq   r16, r17, r16
+        jnz  r16, dl_dir
+        li   r14, 0                     ; an instruction: its mnemonic, lowercased, into MB
+dl_low: lt   r16, r14, r13
+        jz   r16, dl_lk
+        add  r17, r8, r14
+        ldx.8 r17, r40, r17
+        addi r18, r17, -65
+        li   r19, 26
+        ltu  r18, r18, r19
+        jz   r18, dl_lw
+        addi r17, r17, 32
+dl_lw:  stx.8 r62, r17, r14
+        addi r14, r14, 1
+        jmp  dl_low
+dl_lk:  li   r1, 5
+        mov  r2, r62
+        li   r3, 0
+        mov  r4, r13
+        call sym_find
+        jz   r0, dl_unk
+        mov  r14, r1                    ; op | form << 8
+        mov  r1, r12
+        mov  r2, r9
+        li   r3, 4
+        call split_ops
+        li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dl_p2
+        addi r44, r44, 1                ; pass 1 counts it
+        jmp  dl_ret
+dl_p2:  mov  r2, r0                     ; n
+        and  r1, r14, r39               ; op
+        li   r16, 8
+        shr  r16, r14, r16              ; the form
+        mov  r3, r13                    ; the mnemonic's length, in MB
+        callx r16
+dl_ret: ret
+dl_dir: li   r1, 6
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r13
+        call sym_find
+        jz   r0, dl_unkd
+        mov  r16, r1
+        mov  r1, r12                    ; what follows the directive
+        mov  r2, r9
+        callx r16
+        ret
+dl_mal: ldd  r1, m_mallab
+        jmp  e_p
+dl_ill: ldd  r1, m_illlab
+        mov  r2, r12
+        mov  r3, r13
+        ldd  r4, m_q
+        jmp  e_pvs
+dl_unk: ldd  r1, m_unkins
+        mov  r2, r62
+        li   r3, 0
+        mov  r4, r13
+        ldd  r5, m_q
+        jmp  e_prs
+dl_unkd: ldd r1, m_unkdir
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r13
+        ldd  r5, m_q
+        jmp  e_prs
+
+; add_label: r1, r2 a name in LB (pass 1): a label at PC. A name past 63 bytes is an error (before, it was
+; kept as its first 63).
+add_label:
+        save r8, r9
+        mov  r8, r1
+        sub  r9, r2, r1
+        li   r16, 63
+        lt   r17, r16, r9
+        jnz  r17, al_long
+        li   r1, 1
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r9
+        call sym_find
+        jnz  r0, al_dup
+        li   r1, 1
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r9
+        mov  r5, r44
+        call sym_insert
+        ret
+al_long: ldd r1, m_longn
+        jmp  e_p
+al_dup: ldd  r1, m_duplab
+        mov  r2, r8
+        add  r3, r8, r9
+        ldd  r4, m_q
+        jmp  e_pvs
+
+; trim: r1 s, r2 e -> r0 s, r1 e: [s, e) of LB without C's spaces at either end. Uses r16-r17.
+trim:   lt   r16, r1, r2
+        jz   r16, tr_d
+        ldx.8 r17, r40, r1
+        and  r17, r17, r39
+        ldx.8 r17, r35, r17
+        jz   r17, tr_r
+        addi r1, r1, 1
+        jmp  trim
+tr_r:   addi r16, r2, -1                ; LB[s] is not a space, so this stops at s at the latest
+        ldx.8 r17, r40, r16
+        and  r17, r17, r39
+        ldx.8 r17, r35, r17
+        jz   r17, tr_d
+        mov  r2, r16
+        jmp  tr_r
+tr_d:   mov  r0, r1
+        mov  r1, r2
+        ret
+
+; scan_line: r1 s, r2 e -> r0 where a comment cuts the line (e if none), r1 the first ':' and r2 the first '"' before
+; the cut (-1 if none): asm.c's strip_comment, then its strchr's. Inside a string a '\' hides the byte after it, if
+; there is one. (A hidden ':' or '"' comes after the first '"', so the label test reads the same.) Uses r16-r23.
+scan_line:
+        li   r20, -1                    ; ':'
+        li   r21, -1                    ; '"'
+        li   r22, 0                     ; inside a string
+sl_lp:  lt   r16, r1, r2
+        jz   r16, sl_end
+        ldx.8 r17, r40, r1
+        and  r17, r17, r39
+        addi r18, r17, 1024
+        ldx.8 r18, r35, r18             ; 1 ':', 2 '"', 3 ';', 4 '\', else 0
+        jnz  r18, sl_sp
+sl_nx:  addi r1, r1, 1
+        jmp  sl_lp
+sl_sp:  li   r19, 1
+        eq   r23, r18, r19
+        jz   r23, sl_q
+        li   r19, 0
+        lt   r23, r20, r19
+        jz   r23, sl_nx
+        mov  r20, r1
+        jmp  sl_nx
+sl_q:   li   r19, 2
+        eq   r23, r18, r19
+        jz   r23, sl_semi
+        li   r19, 0
+        lt   r23, r21, r19
+        jz   r23, sl_tg
+        mov  r21, r1
+sl_tg:  li   r19, 1
+        xor  r22, r22, r19
+        jmp  sl_nx
+sl_semi: li  r19, 3
+        eq   r23, r18, r19
+        jz   r23, sl_bs
+        jnz  r22, sl_nx
+        mov  r2, r1
+        jmp  sl_end
+sl_bs:  jz   r22, sl_nx
+        addi r19, r1, 1
+        lt   r23, r19, r2
+        jz   r23, sl_nx
+        mov  r1, r19
+        jmp  sl_nx
+sl_end: mov  r0, r2
+        mov  r1, r20
+        mov  r2, r21
+        ret
+
+; split_ops: r1, r2 what follows a mnemonic, r3 the most operands -> r0 n, and OPV's n views: asm.c's split_ops,
+; its errors included ("too many operands" while splitting, then "empty operand N"). A final ',' adds none.
+split_ops:
+        save r8, r12
+        mov  r10, r3
+        call trim
+        mov  r8, r0                     ; p
+        mov  r9, r1                     ; e
+        li   r11, 0                     ; n
+so_lp:  lt   r16, r8, r9
+        jz   r16, so_tr
+        eq   r16, r11, r10
+        jnz  r16, so_many
+        li   r17, 4
+        shl  r17, r11, r17
+        stx.64 r46, r8, r17
+        addi r17, r17, 8
+        mov  r18, r8
+        li   r20, 44                    ; ','
+so_c:   lt   r16, r18, r9
+        jz   r16, so_last
+        ldx.8 r19, r40, r18
+        eq   r16, r19, r20
+        jnz  r16, so_cm
+        addi r18, r18, 1
+        jmp  so_c
+so_last: stx.64 r46, r9, r17
+        addi r11, r11, 1
+        jmp  so_tr
+so_cm:  stx.64 r46, r18, r17
+        addi r11, r11, 1
+        addi r8, r18, 1
+        jmp  so_lp
+so_tr:  li   r12, 0                     ; each trimmed; none may be empty
+st_lp:  lt   r16, r12, r11
+        jz   r16, so_done
+        li   r17, 4
+        shl  r17, r12, r17
+        ldx.64 r1, r46, r17
+        addi r17, r17, 8
+        ldx.64 r2, r46, r17
+        call trim
+        eq   r16, r0, r1
+        jnz  r16, so_empty
+        li   r17, 4
+        shl  r17, r12, r17
+        stx.64 r46, r0, r17
+        addi r17, r17, 8
+        stx.64 r46, r1, r17
+        addi r12, r12, 1
+        jmp  st_lp
+so_done: mov r0, r11
+        ret
+so_many: ldd r1, m_toomany
+        jmp  e_p
+so_empty: ldd r1, m_emptyop
+        addi r2, r12, 1
+        li   r3, 0
+        jmp  e_pds

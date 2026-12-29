@@ -1,0 +1,22 @@
+;;flags -- alpha beta
+; ARGC (K 3) and ARG (K 4): the arguments after `--`, a copy into a
+; guest buffer, and an index past the end (NOT_FOUND -4). A short buffer still
+; reports the full length, so truncation is detectable.
+.data buf
+        .zero 8
+        host 3                     ; pc 0: ARGC -> 2
+        mov  r10, r0               ; pc 1
+        li   r1, 1                 ; pc 2: the second argument
+        ldd  r2, buf               ; pc 3
+        li   r3, 8                 ; pc 4
+        host 4                     ; pc 5: ARG -> 4, "beta" into buf
+        mov  r11, r0               ; pc 6
+        ld.32 r12, r2, 0           ; pc 7: "beta" little-endian = 1635018082
+        li   r1, 0                 ; pc 8: "alpha" into a 2-byte window
+        li   r3, 2                 ; pc 9
+        host 4                     ; pc 10: -> 5, the full length
+        mov  r13, r0               ; pc 11
+        li   r1, 2                 ; pc 12: past the end
+        host 4                     ; pc 13: NOT_FOUND -4
+        li   r2, 0                 ; pc 14
+        halt                       ; pc 15

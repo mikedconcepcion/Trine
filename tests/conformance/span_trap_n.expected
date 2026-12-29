@@ -1,0 +1,5 @@
+trap 9 span
+pc 5
+steps 6
+r12 8192
+r20 77

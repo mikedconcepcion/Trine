@@ -1,0 +1,12 @@
+; `mod` of INT64_MIN by -1 inside a compiled loop traps div-overflow, as the interpreter does (idiv
+; itself would fault). The divisor walks 3, 1, -1.
+.mem 4096
+        li   r1, 1
+        li   r5, 63
+        shl  r1, r1, r5          ; INT64_MIN
+        li   r2, 3
+        li   r3, 0
+loop:   mod  r4, r1, r2          ; pc 5: traps on the third pass
+        add  r3, r3, r4
+        addi r2, r2, -2
+        jmp  loop                ; 5 + 2 * 4 + 1 = 14 steps

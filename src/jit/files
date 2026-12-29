@@ -1,0 +1,36 @@
+# The JIT written in Trine: its files, in the order they are joined. One name a line, under src/jit; lines
+# starting with # are comments. The order is part of the image's bytes.
+main.tasm
+mem.tasm
+x64.tasm
+region.tasm
+xfer.tasm
+memop.tasm
+alloc.tasm
+span.tasm
+spanw.tasm
+float.tasm
+# vgroup.f64, and its loops as data (generated: tools/jitgen/gen_vgroup.py)
+vgroup.tasm
+vgroupb.tasm
+# ahead, and its block as data (generated: tools/jitgen/gen_ahead.py)
+ahead.tasm
+aheadb.tasm
+# the 4-byte scans, and their loops as data (generated: tools/jitgen/gen_span32.py)
+span32.tasm
+span32b.tasm
+# vdot2n.f32x16, and its loop as data (generated: tools/jitgen/gen_vdotn.py)
+vdotn.tasm
+vdotnb.tasm
+plan.tasm
+# generated (./build.sh exegen, tools/jitgen/gen_opfacts.c): plan.tasm's opcode facts
+opfacts.tasm
+need.tasm
+guard.tasm
+rg.tasm
+dc.tasm
+twin.tasm
+ra.tasm
+# the loop registers' planner (stages 11-12): raplan, rpscan, rpop, rpu; then rpmap and what follows
+rp.tasm
+rpmap.tasm

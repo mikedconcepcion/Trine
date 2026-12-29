@@ -1,0 +1,525 @@
+; src/exe/khost.tasm: K's host form, joined after kdump.tasm for a program that makes
+; host requests; its .mem and .entry win. At each of P's stops K answers as `trine run` would, and has the stub
+; resume P with the answer (K's request 6), until P stops otherwise or nobody answers; then kend (kdump.tasm) ends
+; the run. Without the standard host or the test host a request ends the run. The test host (--replies) answers
+; each request with the next reply, whatever was asked, and the run ends when they are used up. The standard host
+; (SPEC 11, host/stdhost.c) answers 1-9 here: READ (handle 0), WRITE (1 and 2), ARGC, ARG, CLOCK, RANDOM (the
+; system called through the stub's CALL: kdump.tasm's kinit keeps r58-r62), and OPEN, CLOSE, SIZE, and
+; READ and WRITE on files (kfile.tasm with kpath.tasm when a directory is granted, else knofile.tasm),
+; and WAIT and WATCH (kwait.tasm when the program asks for them, kwatch.tasm with the files); 0 and
+; 12-4095 UNSUPPORTED; 4096 and above end the run, as the CLI's do.
+;
+; P's buffers are checked as trine_host_get checks them: the region, then the generation and the epoch from P's
+; header and P's context (read through COPY), and a count within the reference's length.
+;
+; Registers: r45 k_cfg  r46 its flags  r47 the grants  r48 RANDOM's state  r49 the next reply  r50 the replies'
+;   count  r51 the arguments' count (-1 until the command line is read)  r52 their bytes  r53 P's header, read
+;   here (8 bytes)  r54 P's memory less 8  r55 the arguments' starts (u16, one past the last)  r56 the command line
+;   r57 an epoch, read here (8 bytes); r9-r12 the request and P's r1-r3; the helpers use r1-r5 and r16-r28.
+.mem 262144
+.entry khmain
+
+.data k_abig
+.ascii "trine executable: the arguments take more than 32,768 bytes"
+.data k_amany
+.ascii "trine executable: more than 32,766 arguments"
+
+khmain: call kinit
+        ldd  r45, k_cfg
+        ld.64 r46, r45, 0
+        ld.64 r47, r45, 8
+        ld.64 r48, r45, 16
+        ld.64 r54, r45, 24
+        ld.64 r50, r45, 32
+        li   r49, 0
+        li   r51, -1
+        li   r1, 8
+        alloc.arena r53, r1
+        li   r1, 8
+        alloc.arena r57, r1
+        call kfinit
+kh_l:   ld.64 r8, r40, 8                ; P stopped at a request?
+        li   r16, 20
+        ne   r17, r8, r16
+        jnz  r17, kend
+        li   r16, 4                     ; the test host: the next reply, while there is one
+        and  r17, r46, r16
+        jz   r17, kh_s
+        lt   r17, r49, r50
+        jz   r17, kend
+        li   r16, 3
+        shl  r17, r49, r16
+        addi r17, r17, 40
+        ldx.64 r1, r45, r17
+        addi r49, r49, 1
+        jmp  kh_r
+kh_s:   li   r16, 2                     ; the standard host, for 0-4095
+        and  r17, r46, r16
+        jz   r17, kend
+        ld.64 r9, r40, 16
+        li   r16, 4096
+        ge   r17, r9, r16
+        jnz  r17, kend
+kh_c:   ld.64 r10, r40, 40              ; P's r1, r2, r3
+        ld.64 r11, r40, 48
+        ld.64 r12, r40, 56
+        call ksrv
+kh_r:   host 6                          ; P again, with r0 = r1
+        jmp  kh_l
+
+; ksrv: r9 a request (0-4095), r10-r12 P's r1-r3 -> r1 the answer (SPEC 11.3's errors below 0).
+ksrv:   li   r16, 1
+        eq   r17, r9, r16
+        jnz  r17, kv_rd
+        li   r16, 2
+        eq   r17, r9, r16
+        jnz  r17, kv_wr
+        li   r16, 3
+        eq   r17, r9, r16
+        jnz  r17, kv_ac
+        li   r16, 4
+        eq   r17, r9, r16
+        jnz  r17, kv_ag
+        li   r16, 5
+        eq   r17, r9, r16
+        jnz  r17, kv_ck
+        li   r16, 6
+        eq   r17, r9, r16
+        jnz  r17, kv_rn
+        li   r16, 7
+        eq   r17, r9, r16
+        jnz  r17, kv_op
+        li   r16, 8
+        eq   r17, r9, r16
+        jnz  r17, kv_cl
+        li   r16, 9
+        eq   r17, r9, r16
+        jnz  r17, kv_sz
+        li   r16, 10
+        eq   r17, r9, r16
+        jnz  r17, kv_wt
+        li   r16, 11
+        eq   r17, r9, r16
+        jnz  r17, kv_wh
+        li   r1, -7                     ; UNSUPPORTED
+        ret
+kv_den: li   r1, -1                     ; DENIED
+        ret
+kv_bh:  li   r1, -2                     ; BAD_HANDLE
+        ret
+kv_bad: li   r1, -3                     ; BAD_REQUEST
+        ret
+kv_nf:  li   r1, -4                     ; NOT_FOUND
+        ret
+kv_io:  li   r1, -6                     ; IO
+        ret
+kv_0:   li   r1, 0
+        ret
+
+; READ: handle 0, standard input, granted; at most r3 bytes into the buffer r2. Another handle: kfrd.
+kv_rd:  jnz  r10, kfrd
+        li   r16, 1
+        and  r17, r47, r16
+        jz   r17, kv_den
+        call kbuf
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kv_bad
+        jz   r12, kv_0
+        add  r20, r1, r59               ; the buffer's address
+        jnz  r61, krd_lx
+        li   r2, -10
+        li   r1, 0                      ; CALL GetStdHandle
+        host 7
+        mov  r2, r0
+        mov  r3, r20
+        mov  r4, r12
+        mov  r5, r62
+        li   r6, 0
+        li   r1, 4                      ; CALL ReadFile
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, krd_e
+        ld.32 r1, r60, 0
+        and  r1, r1, r16
+        ret
+krd_e:  li   r16, 109                   ; ERROR_BROKEN_PIPE: the writer has gone, the end of the input
+        eq   r17, r1, r16
+        jnz  r17, kv_0
+        jmp  kv_io
+krd_lx: li   r2, 0                      ; Linux: read
+        mov  r3, r20
+        mov  r4, r12
+        li   r1, 0                      ; SYS read
+        host 7
+        mov  r1, r0
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kv_io
+        ret
+
+; WRITE: handle 1 or 2, granted; r3 bytes from the buffer r2, all of them or IO. Another handle: kfwr.
+kv_wr:  li   r16, 1
+        eq   r17, r10, r16
+        jz   r17, kw_2
+        li   r16, 2                     ; standard output's grant
+        jmp  kw_g
+kw_2:   li   r16, 2
+        eq   r17, r10, r16
+        jz   r17, kfwr
+        li   r16, 4                     ; standard error's
+kw_g:   and  r17, r47, r16
+        jz   r17, kv_den
+        call kbuf
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kv_bad
+        add  r2, r1, r59
+        mov  r1, r10
+        mov  r3, r12
+        call kput
+        mov  r1, r0
+        lt   r17, r1, r12
+        jnz  r17, kv_io
+        ret
+
+; ARGC, and ARG: argument r1 (from 0), min(its length, r3) bytes into the buffer r2; its full length.
+kv_ac:  call kargs
+        mov  r1, r51
+        ret
+kv_ag:  call kargs
+        li   r16, 0
+        lt   r17, r10, r16
+        jnz  r17, kv_nf
+        ge   r17, r10, r51
+        jnz  r17, kv_nf
+        call kbuf
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kv_bad
+        mov  r4, r1
+        add  r17, r10, r10
+        ldx.16 r20, r55, r17
+        addi r17, r17, 2
+        ldx.16 r21, r55, r17
+        li   r16, 65535
+        and  r20, r20, r16
+        and  r21, r21, r16
+        sub  r21, r21, r20              ; its full length
+        mov  r5, r21
+        lt   r17, r12, r5
+        jz   r17, kag_1
+        mov  r5, r12
+kag_1:  li   r1, 0                      ; COPY from K's memory to P's
+        ldc  r16, 0xFFFFFFFF
+        and  r2, r52, r16
+        add  r2, r2, r20
+        li   r3, 1
+        host 3
+        mov  r1, r21
+        ret
+
+; CLOCK: 0 monotonic, (double)counter * 1e9 / (double)frequency; 1 wall, since 1970, from the FILETIME. On Linux
+; clock_gettime's, in nanoseconds.
+kv_ck:  li   r16, 8
+        and  r17, r47, r16
+        jz   r17, kv_den
+        li   r16, 8                     ; Linux: the stub's nanoseconds (clock_gettime), as trine run's there
+        and  r17, r46, r16
+        jz   r17, kck_n
+        li   r16, 1
+        ltu  r17, r16, r10
+        jnz  r17, kv_bad
+        li   r2, 1
+        sub  r2, r2, r10                ; 0: CLOCK_MONOTONIC (1); 1: CLOCK_REALTIME (0)
+        mov  r3, r62
+        li   r1, 228                    ; SYS clock_gettime
+        host 7
+        ld.64 r20, r60, 0
+        ld.64 r21, r60, 8
+        ldc  r16, 1000000000
+        mul  r1, r20, r16
+        add  r1, r1, r21
+        ret
+kck_n:  li   r16, 1
+        eq   r17, r10, r16
+        jnz  r17, kck_w
+        jnz  r10, kv_bad
+        mov  r2, r62
+        li   r1, 7                      ; CALL QueryPerformanceCounter
+        host 7
+        ld.64 r20, r60, 0
+        mov  r2, r62
+        li   r1, 8                      ; CALL QueryPerformanceFrequency
+        host 7
+        ld.64 r21, r60, 0
+        i2f  r20, r20
+        ldc  r22, 1000000000
+        i2f  r22, r22
+        fmul r20, r20, r22
+        i2f  r21, r21
+        fdiv r20, r20, r21
+        f2i  r1, r20
+        ret
+kck_w:  mov  r2, r62
+        li   r1, 9                      ; CALL GetSystemTimePreciseAsFileTime
+        host 7
+        ld.64 r0, r60, 0
+        ldc  r16, 116444736000000000
+        sub  r1, r0, r16
+        li   r16, 100
+        mul  r1, r1, r16
+        ret
+
+; RANDOM: splitmix64 from the grant's seed, shifted right once (SPEC 11.5).
+kv_rn:  li   r16, 16
+        and  r17, r47, r16
+        jz   r17, kv_den
+        ldc  r16, 0x9E3779B97F4A7C15
+        add  r48, r48, r16
+        mov  r20, r48
+        li   r16, 30
+        shr  r21, r20, r16
+        xor  r20, r20, r21
+        ldc  r16, 0xBF58476D1CE4E5B9
+        mul  r20, r20, r16
+        li   r16, 27
+        shr  r21, r20, r16
+        xor  r20, r20, r21
+        ldc  r16, 0x94D049BB133111EB
+        mul  r20, r20, r16
+        li   r16, 31
+        shr  r21, r20, r16
+        xor  r20, r20, r21
+        li   r16, 1
+        shr  r1, r20, r16
+        ret
+
+; kbuf: r11 a reference P gave, r12 a count -> r1 the reference's offset in P's memory, or -1 if P could not reach
+; it (trine_host_get: the region, the generation, the epoch) or the count is outside its length. Uses r1-r5,
+; r16-r17, r20-r26.
+kbuf:   ldc  r16, 0xFFFFFFFF
+        and  r20, r11, r16              ; the offset
+        li   r16, 32
+        shr  r21, r11, r16
+        li   r16, 65535
+        and  r21, r21, r16              ; the length
+        li   r16, 48
+        shr  r22, r11, r16              ; the generation
+        addi r23, r20, -8
+        ldc  r16, 0xFFFFFFFF
+        and  r23, r23, r16              ; (u32)(offset - 8): the header
+        add  r24, r23, r21
+        ltu  r17, r54, r24
+        jnz  r17, kb_no
+        li   r16, 0
+        lt   r17, r12, r16
+        jnz  r17, kb_no
+        lt   r17, r21, r12
+        jnz  r17, kb_no
+        li   r1, 1                      ; COPY P's header here
+        mov  r2, r23
+        li   r3, 0
+        ldc  r16, 0xFFFFFFFF
+        and  r4, r53, r16
+        li   r5, 8
+        host 3
+        ld.64 r24, r53, 0
+        li   r16, 65535
+        and  r25, r24, r16
+        ne   r17, r25, r22
+        jnz  r17, kb_no
+        li   r16, 48                    ; its kind's epoch, from P's context (.data +16, +20)
+        shr  r25, r24, r16
+        li   r16, 1
+        and  r25, r25, r16
+        add  r25, r25, r25
+        add  r25, r25, r25
+        addi r2, r25, 16
+        li   r1, 2
+        li   r3, 0
+        ldc  r16, 0xFFFFFFFF
+        and  r4, r57, r16
+        li   r5, 4
+        host 3
+        ld.32 r26, r57, 0
+        ldc  r16, 0xFFFFFFFF
+        and  r26, r26, r16
+        li   r16, 16
+        shr  r25, r24, r16
+        li   r16, 65535
+        and  r25, r25, r16
+        ne   r17, r25, r26
+        jnz  r17, kb_no
+        mov  r1, r20
+        ret
+kb_no:  li   r1, -1
+        ret
+
+; Uses r1-r3, r16-r28.
+kargs:  li   r16, 0
+        ge   r17, r51, r16
+        jnz  r17, ka_r
+        li   r1, 32768
+        alloc.arena r56, r1
+        li   r1, 32768
+        alloc.arena r52, r1
+        ldc  r1, 65534                  ; the starts, 16 bits each: 32,766 arguments and the end
+        alloc.arena r55, r1
+        ldc  r16, 0xFFFFFFFF
+        and  r2, r56, r16
+        li   r3, 32768
+        host 4
+        mov  r20, r0                    ; the line's length (Windows': at most 32,767)
+        li   r16, 8                     ; Linux: the arguments themselves, each ended by a 0 byte
+        and  r17, r46, r16
+        jnz  r17, ka_lx
+        li   r16, 32768
+        lt   r17, r16, r20
+        jz   r17, ka_0
+        mov  r20, r16
+ka_0:   li   r21, 0                     ; where it is read
+        li   r22, 0                     ; where the arguments' bytes are written
+        li   r51, 0
+        jz   r20, ka_d
+        ldx.8 r23, r56, r21
+        li   r16, 34
+        ne   r17, r23, r16
+        jnz  r17, ka_n
+        addi r21, r21, 1                ; a quoted name: to its closing quote
+ka_q:   lt   r17, r21, r20
+        jz   r17, ka_sp
+        ldx.8 r23, r56, r21
+        addi r21, r21, 1
+        li   r16, 34
+        ne   r17, r23, r16
+        jnz  r17, ka_q
+        jmp  ka_sp
+ka_n:   lt   r17, r21, r20              ; a bare name: to the first blank
+        jz   r17, ka_sp
+        call ka_bl
+        jnz  r17, ka_sp
+        addi r21, r21, 1
+        jmp  ka_n
+ka_sp:  lt   r17, r21, r20              ; blanks between arguments
+        jz   r17, ka_d
+        call ka_bl
+        jz   r17, ka_a
+        addi r21, r21, 1
+        jmp  ka_sp
+ka_a:   add  r17, r51, r51              ; an argument starts
+        stx.16 r55, r22, r17
+        addi r51, r51, 1
+        li   r24, 0                     ; inside quotes
+ka_c:   lt   r17, r21, r20
+        jz   r17, ka_sp
+        jnz  r24, ka_c1
+        call ka_bl
+        jnz  r17, ka_sp
+ka_c1:  ldx.8 r23, r56, r21
+        li   r16, 92
+        eq   r17, r23, r16
+        jnz  r17, ka_bs
+        li   r16, 34
+        eq   r17, r23, r16
+        jnz  r17, ka_qt
+        stx.8 r52, r23, r22
+        addi r22, r22, 1
+        addi r21, r21, 1
+        jmp  ka_c
+ka_bs:  li   r25, 0                     ; a run of backslashes
+ka_b1:  lt   r17, r21, r20
+        jz   r17, ka_b2
+        ldx.8 r23, r56, r21
+        li   r16, 92
+        ne   r17, r23, r16
+        jnz  r17, ka_b2
+        addi r25, r25, 1
+        addi r21, r21, 1
+        jmp  ka_b1
+ka_b2:  li   r26, 0                     ; a quote after it?
+        lt   r17, r21, r20
+        jz   r17, ka_b3
+        ldx.8 r23, r56, r21
+        li   r16, 34
+        eq   r26, r23, r16
+ka_b3:  jnz  r26, ka_b4
+        mov  r27, r25                   ; no: every backslash
+        call ka_e
+        jmp  ka_c
+ka_b4:  li   r16, 1
+        shr  r27, r25, r16
+        and  r28, r25, r16
+        call ka_e
+        jz   r28, ka_c                  ; an even run: the quote is a quote
+        li   r23, 34                    ; an odd one: a quote, written
+        stx.8 r52, r23, r22
+        addi r22, r22, 1
+        addi r21, r21, 1
+        jmp  ka_c
+ka_qt:  jz   r24, ka_t
+        addi r17, r21, 1                ; "" inside quotes: a quote
+        lt   r18, r17, r20
+        jz   r18, ka_t
+        ldx.8 r23, r56, r17
+        li   r16, 34
+        ne   r18, r23, r16
+        jnz  r18, ka_t
+        stx.8 r52, r23, r22
+        addi r22, r22, 1
+        addi r21, r21, 2
+        jmp  ka_c
+ka_t:   li   r16, 1
+        xor  r24, r24, r16
+        addi r21, r21, 1
+        jmp  ka_c
+ka_lx:  li   r16, 32768
+        lt   r17, r16, r20
+        jnz  r17, ka_big
+        li   r21, 0
+        li   r22, 0
+        li   r51, 0
+ka_l1:  lt   r17, r21, r20
+        jz   r17, ka_d
+        li   r17, 32766
+        eq   r17, r51, r17              ; ctl:KARGS
+        jnz  r17, ka_many
+        add  r17, r51, r51
+        stx.16 r55, r22, r17
+        addi r51, r51, 1
+ka_l2:  ldx.8 r23, r56, r21
+        addi r21, r21, 1
+        jz   r23, ka_l1
+        stx.8 r52, r23, r22
+        addi r22, r22, 1
+        jmp  ka_l2
+ka_many: ldd r1, k_amany
+        jmp  ka_say
+ka_big: ldd  r1, k_abig                 ; more than K keeps: said, and the run ends (status 4)
+ka_say: call puts
+        li   r1, 10
+        call putc
+        li   r1, 2
+        call flush
+        li   r1, 4
+        halt
+ka_d:   add  r17, r51, r51              ; one past the last
+        stx.16 r55, r22, r17
+ka_r:   ret
+; ka_bl: r17 1 if the byte at r21 is a blank (space or tab). Uses r16, r18, r23.
+ka_bl:  ldx.8 r23, r56, r21
+        li   r16, 32
+        eq   r17, r23, r16
+        li   r16, 9
+        eq   r18, r23, r16
+        or   r17, r17, r18
+        ret
+; ka_e: r27 backslashes written. Uses r23.
+ka_e:   jz   r27, ka_ee
+        li   r23, 92
+        stx.8 r52, r23, r22
+        addi r22, r22, 1
+        addi r27, r27, -1
+        jmp  ka_e
+ka_ee:  ret

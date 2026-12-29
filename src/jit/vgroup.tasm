@@ -1,0 +1,128 @@
+; Checked in the interpreter's order: n (at most 8,191, else span), the op rC+1 (0..3, else verb), the slots
+; rA+2 (at most 3,276, else span), the keys (rB, rB+1) and the values (rB+2, rB+3) at width 8n, the table (rA,
+; rA+1) at 20 bytes a slot, writable; then the table's bytes against both spans' (verb-alias). The addresses
+; wait in xmm2-xmm4 across the checks. Then the steps, the three values the block takes on the stack, and the
+; block; rC = the rows taken, rA+3 = the groups, and copy's check over the table's bytes.
+
+k_vgrp: mov  r1, r29                    ; vgroup: n in rC
+        ldd  r2, t_sp0
+        call khead
+        call vgroup
+        jmp  kcchk
+
+vgroup: ldd  r1, t_sp1                  ; cmp rdx, 8191
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x838B4C               ; r8 = the op
+        addi r2, r29, 1
+        call ld_to
+        ldc  r1, 0x03F88349             ; cmp r8, 3
+        li   r2, 4
+        call ebn
+        li   r1, 0x86
+        li   r2, 15                     ; verb
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ldc  r1, 0x8B8B48               ; rcx = the slots
+        addi r2, r27, 2
+        call ld_to
+        ldc  r1, 0x0CCCF98148           ; cmp rcx, 3276
+        li   r2, 7
+        call ebn
+        li   r1, 0x86
+        li   r2, 9                      ; span
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ldc  r1, 0x03E2C148             ; shl rdx, 3: the spans' bytes
+        li   r2, 4
+        call ebn
+        call srcref                     ; r9 = the keys
+        ldc  r1, 0xD16E0F4966           ; movq xmm2, r9
+        li   r2, 5
+        call ebn
+        addi r1, r28, 2
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r28, 3
+        call ld_to
+        li   r1, 2
+        call copy_ref                   ; rax = the values
+        ldd  r1, t_vg1                  ; movq xmm3, rax; movq xmm4, rdx
+        call ebi
+        ldc  r1, 0x938B48               ; rdx = the slots
+        addi r2, r27, 2
+        call ld_to
+        ldc  r1, 0x02E2C14892148D48     ; lea rdx, [rdx+rdx*4]; shl rdx, 2: 20 a slot
+        li   r2, 8
+        call ebn
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref                   ; rax = the table
+        ldc  r1, 0xE07E0F4966           ; movq r8, xmm4: 8n
+        li   r2, 5
+        call ebn
+        ldd  r1, vg_alias               ; ZF: apart
+        li   r2, 0x84
+        li   r3, 16                     ; verb-alias
+        call ec
+        ldd  r1, t_vg2                  ; r8 = (8n + 56) / 64; add r15, r8
+        call ebi
+        ldc  r1, 0x8B8B48               ; push the groups, the first row's number, the least key
+        addi r2, r27, 3
+        call ld_to
+        li   r1, 0x51
+        call e8
+        ldc  r1, 0x8B8B48
+        addi r2, r29, 3
+        call ld_to
+        li   r1, 0x51
+        call e8
+        ldc  r1, 0x8B8B48
+        addi r2, r29, 2
+        call ld_to
+        li   r1, 0x51
+        call e8
+        ldd  r1, t_vg3                  ; r9 = the keys, r10 = the values, rdx = n
+        call ebi
+        ldc  r1, 0x838B4C               ; r8 = the op
+        addi r2, r29, 1                 ; ctl:VGROUPOP
+        call ld_to
+        ldc  r1, 0x9B8B4C               ; r11 = the slots
+        addi r2, r27, 2
+        call ld_to
+        ldd  r1, vg_rows                ; rax = the rows taken, r11 = the table
+        call ebi
+        ldc  r1, 0x58415959             ; pop rcx; pop rcx; pop r8: the groups
+        li   r2, 4
+        call ebn
+        ldc  r1, 0x938B48               ; rdx = 20 a slot, read before a store
+        addi r2, r27, 2
+        call ld_to
+        ldc  r1, 0x02E2C14892148D48
+        li   r2, 8
+        call ebn
+        mov  r1, r29
+        call st_a
+        ldc  r1, 0xC0894C               ; mov rax, r8
+        li   r2, 3
+        call ebn
+        addi r1, r27, 3
+        call st_a
+        ldc  r1, 0xD8894C               ; mov rax, r11: the table
+        li   r2, 3
+        jmp  ebn                        ; ebn returns for it
+
+.data t_vg1                     ; movq xmm3, rax; movq xmm4, rdx
+.byte 0x66, 0x48, 0x0F, 0x6E, 0xD8, 0x66, 0x48, 0x0F, 0x6E, 0xE2
+.data t_vg2                     ; add r8, 56; shr r8, 6; add r15, r8
+.byte 0x49, 0x83, 0xC0, 0x38, 0x49, 0xC1, 0xE8, 0x06, 0x4D, 0x01, 0xC7
+.data t_vg3                     ; movq r9, xmm2; movq r10, xmm3; movq rdx, xmm4; shr rdx, 3
+.byte 0x66, 0x49, 0x0F, 0x7E, 0xD1, 0x66, 0x49, 0x0F, 0x7E, 0xDA, 0x66, 0x48, 0x0F, 0x7E, 0xE2, 0x48, 0xC1, 0xEA
+.byte 0x03

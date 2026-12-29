@@ -1,0 +1,39 @@
+;;needs float
+; vi2f.i32's largest count, 8,191 elements to 65,528 bytes, most of them 0: element 0 is -5, 4,000 is
+; INT32_MAX, 8,190 is INT32_MIN. r32: the destination's 8,191 words folded.
+.mem 262144
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r13, 0
+        li   r14, -5
+        stx.32 r3, r14, r13
+        li   r13, 16000
+        ldc  r14, 2147483647
+        stx.32 r3, r14, r13
+        li   r13, 32760
+        ldc  r14, -2147483648
+        stx.32 r3, r14, r13
+        ldd  r1, d
+        li   r2, 0
+        li   r5, 8191
+        vi2f.i32 r1, r3, r5
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8191
+        li   r32, 0
+h1:
+        ldx.64 r10, r1, r9
+        mul  r32, r32, r11
+        add  r32, r32, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h1
+        li   r1, 0
+        li   r3, 0
+        halt
+.data s
+        .zero 32764
+.data d
+        .zero 65528

@@ -1,0 +1,30 @@
+;;flags --grant dir:tests/hostfs
+; OPEN (K 7) a file below the granted directory (handle 3), SIZE (K 9),
+; READ it to the end, CLOSE (K 8); after the close the handle is gone (-2).
+.data path
+        .ascii "hello.txt"
+.data buf
+        .zero 8
+        li   r1, 3                 ; pc 0: the granted directory
+        ldd  r2, path              ; pc 1
+        li   r3, 9                 ; pc 2
+        li   r4, 0                 ; pc 3: read
+        host 7                     ; pc 4: OPEN -> 4, the lowest free handle
+        mov  r10, r0               ; pc 5
+        mov  r1, r0                ; pc 6
+        host 9                     ; pc 7: SIZE -> 6 ("hello" and a newline)
+        mov  r11, r0               ; pc 8
+        ldd  r2, buf               ; pc 9
+        li   r3, 8                 ; pc 10
+        host 1                     ; pc 11: READ -> 6
+        mov  r12, r0               ; pc 12
+        ld.32 r13, r2, 0           ; pc 13: "hell" = 1819043176
+        host 1                     ; pc 14: end of file -> 0
+        mov  r14, r0               ; pc 15
+        host 8                     ; pc 16: CLOSE -> 0
+        mov  r15, r0               ; pc 17
+        host 1                     ; pc 18: READ after the close -> BAD_HANDLE -2
+        mov  r16, r0               ; pc 19
+        host 8                     ; pc 20: CLOSE again -> -2
+        li   r2, 0                 ; pc 21
+        halt                       ; pc 22

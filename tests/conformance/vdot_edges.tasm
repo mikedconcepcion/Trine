@@ -1,0 +1,48 @@
+;;needs float
+; n = 0 at offset = length (both spans; +0, and +0 into rA+1); spans that end exactly at their
+; objects' ends; the same span twice (x.x); two spans overlapping in one object; vdot2 whose rA+1 is its own
+; first reference register (it reads every input before it writes).
+.mem 4096
+        jmp  go
+go:
+        ldd  r10, xa
+        ldd  r12, ya
+        li   r11, 84
+        li   r13, 84
+        li   r21, 77
+        li   r20, 0
+        vdot2.f32 r20, r10, r12
+        li   r11, 16
+        li   r13, 16
+        li   r22, 17
+        vdot.f32 r22, r10, r12
+        li   r23, 17
+        vdot2.f32x16 r23, r10, r12
+        li   r11, 0
+        li   r15, 0
+        ldd  r14, xa
+        li   r25, 21
+        vdot.f32x16 r25, r14, r14
+        li   r26, 21
+        vdot2.f32 r26, r10, r14
+        li   r13, 4
+        ldd  r12, xa
+        li   r28, 20
+        vdot2.f32x16 r28, r10, r12
+        li   r13, 0
+        ldd  r12, ya
+        li   r9, 19
+        vdot2.f32x16 r9, r10, r12
+        li   r12, 0
+        li   r14, 0
+        halt
+.data xa
+        .i32 -1123794010, 994239102, -967044343, 1200641703, -1005177429, 934979266
+        .i32 -1238771693, -930438174, 1213495443, -1230181993, -1188224982, -1205995415
+        .i32 918764168, 1179249023, -1127364521, -976006206, -997654643, 915676136
+        .i32 -1231553283, 921242952, -1111754023
+.data ya
+        .i32 -1117663718, 1132754603, -949354603, -943080662, 1104167431, 978792516
+        .i32 1167437284, -1110237255, -1031802085, -947018992, 1198414444, -1093092989
+        .i32 1142138073, 1038421422, -1068451832, -1000319985, 965738161, 1132364070
+        .i32 1017404506, -1038378850, 1107713382

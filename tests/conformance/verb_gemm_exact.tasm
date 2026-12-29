@@ -1,0 +1,86 @@
+; The same 2x2x2 int8 GEMM is computed twice: once by the MAC verb, and once
+; by an independent hand-written scalar reference using ordinary loads and
+; multiplies. The two must agree EXACTLY — r40 is the conjunction of four
+; equality tests and must be 1.
+;
+;
+;   A = [[1,2],[3,4]]   B = [[5,6],[7,8]]   A*B = [[19,22],[43,50]]
+.mem 4096
+.entry main
+main:
+    li r1, 4
+    alloc.arena r2, r1
+    alloc.arena r3, r1
+    li r1, 16
+    alloc.arena r4, r1
+    li r1, 64
+    alloc.arena r5, r1
+
+    li r6, 1
+    st.8 r2, r6, 0
+    li r6, 2
+    st.8 r2, r6, 1
+    li r6, 3
+    st.8 r2, r6, 2
+    li r6, 4
+    st.8 r2, r6, 3
+    li r6, 5
+    st.8 r3, r6, 0
+    li r6, 6
+    st.8 r3, r6, 1
+    li r6, 7
+    st.8 r3, r6, 2
+    li r6, 8
+    st.8 r3, r6, 3
+
+    li r6, 2
+    st.16 r5, r6, 0
+    li r6, 1
+    st.16 r5, r6, 2
+    li r6, 8
+    st.32 r5, r6, 4
+    st.64 r5, r4, 8
+    st.64 r5, r2, 16
+    st.64 r5, r3, 24
+    li r6, 2
+    st.64 r5, r6, 32
+    st.64 r5, r6, 40
+    st.64 r5, r6, 48
+
+    vop r5
+
+    ld.32 r10, r4, 0
+    ld.32 r11, r4, 4
+    ld.32 r12, r4, 8
+    ld.32 r13, r4, 12
+
+    ld.8 r20, r2, 0
+    ld.8 r21, r2, 1
+    ld.8 r22, r2, 2
+    ld.8 r23, r2, 3
+    ld.8 r24, r3, 0
+    ld.8 r25, r3, 1
+    ld.8 r26, r3, 2
+    ld.8 r27, r3, 3
+
+    mul r30, r20, r24
+    mul r31, r21, r26
+    add r30, r30, r31
+    mul r31, r20, r25
+    mul r32, r21, r27
+    add r31, r31, r32
+    mul r32, r22, r24
+    mul r33, r23, r26
+    add r32, r32, r33
+    mul r33, r22, r25
+    mul r34, r23, r27
+    add r33, r33, r34
+
+    eq r40, r10, r30
+    eq r41, r11, r31
+    eq r42, r12, r32
+    eq r43, r13, r33
+    and r40, r40, r41
+    and r40, r40, r42
+    and r40, r40, r43
+    halt

@@ -1,0 +1,9 @@
+; arena alloc, store, load back
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 12345
+    st.64 r2, r3, 0
+    ld.64 r4, r2, 0
+    rlen r5, r2
+    halt

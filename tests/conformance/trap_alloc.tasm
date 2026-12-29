@@ -1,0 +1,8 @@
+; exhaust the arena
+.mem 4096
+.entry main
+main:
+    li r1, 1024
+loop:
+    alloc.arena r2, r1
+    jmp loop

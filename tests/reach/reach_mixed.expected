@@ -1,0 +1,8 @@
+; 8 host instructions naming 7 request numbers
+host 0 unassigned sites 1 needs -
+host 1 read sites 1 needs stdin|dir:PATH
+host 5 clock sites 2 needs clock
+host 7 open sites 1 needs dir:PATH[:rw]
+host 100 unassigned sites 1 needs -
+host 4096 embedder sites 1 needs -
+host 262143 embedder sites 1 needs -

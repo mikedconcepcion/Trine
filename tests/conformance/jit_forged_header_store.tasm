@@ -1,0 +1,25 @@
+; a forged reference must not let the JIT's hoisted checks disagree with the interpreter. r2 is r5's reference
+; widened by 16 bytes; its store at offset 16 lands on r4's header (pool objects sit below each other: r4 at
+; 65424, r5 at 65400, so 65400+16 is r4's header at 65416). The next load through r4 then fails its generation
+; check: the interpreter traps gen at pc 18.
+.mem 65536
+li r1, 16
+alloc.pool r2, r1
+li r1, 64
+alloc.pool r3, r1
+li r1, 16
+alloc.pool r4, r1
+li r1, 16
+alloc.pool r5, r1
+li r1, 32
+alloc.pool r6, r1
+li r1, 64
+alloc.pool r7, r1
+ldc r9, 68719476736
+add r2, r5, r9
+li r1, 48
+alloc.pool r5, r1
+ldc r9, 2147483648
+st.64 r2, r9, 16
+ld.64 r8, r4, 0
+halt

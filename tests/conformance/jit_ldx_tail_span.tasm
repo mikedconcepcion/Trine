@@ -1,0 +1,21 @@
+; an unhoisted ldx.64 four bytes from its object's end traps span. Steps: 8, then 4 passes of 6, then li and
+; the load: 34.
+.mem 4096
+li r1, 16
+alloc.arena r2, r1          ; payload 8
+alloc.arena r4, r1          ; payload 32
+alloc.arena r20, r1         ; payload 56
+alloc.arena r21, r1         ; payload 80; ends the region
+li r13, 0
+li r10, 0
+li r11, 4
+loop:
+ldx.64 r5, r4, r13
+ldx.64 r6, r20, r13
+ldx.64 r7, r21, r13
+addi r10, r10, 1
+lt r8, r10, r11
+jnz r8, loop
+li r12, 12
+ldx.64 r9, r2, r12          ; pc 15: 12 <= 16, but 16 - 12 < 8: span
+halt

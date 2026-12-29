@@ -1,0 +1,24 @@
+;;needs float
+; the keys one byte short trap span (9): 2 keys need 16 bytes, byte 1 of 16 leaves 15.
+.mem 4096
+        jmp  go
+go:     ldd  r1, t
+        li   r2, 0
+        li   r3, 2
+        li   r4, 0
+        ldd  r5, k
+        li   r6, 1
+        ldd  r7, v
+        li   r8, 0
+        li   r9, 2
+        li   r10, 1
+        li   r11, 0
+        li   r12, 5
+        vgroup.f64 r1, r5, r9          ; pc 13
+        halt
+.data k
+        .zero 16
+.data v
+        .zero 16
+.data t
+        .zero 40

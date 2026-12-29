@@ -1,0 +1,49 @@
+; LOOP-scoped hoisting.
+;
+; The reference r7 is WRITTEN in this region -- by the outer loop -- so Phase
+; 4b's region-scoped analysis could not cache it, and the inner loop, where it
+; is perfectly invariant, got the un-hoisted template for every access. This
+; program is that shape, minimised.
+;
+; r7 is also used as a reference in TWO different loops (the fill loop and the
+; sum loop), which is what forced guard SITES to be a set rather than a single
+; pre-header: requiring one loop to contain every use rejected exactly the
+; register the whole exercise was about.
+;
+; Nothing here is non-native, so the whole body is ONE region -- that is the
+; point. If it were split into several, region-scoped hoisting would already
+; have worked and the test would prove nothing.
+.mem 65536
+    li r1, 512
+    alloc.arena r2, r1          ; chunk vector: 2 chunks
+    li r20, 256
+    alloc.arena r3, r20
+    alloc.arena r4, r20
+    li r5, 0
+    st.64 r2, r3, 0             ; chunk 0
+    st.64 r2, r4, 8             ; chunk 1
+    li r6, 2                    ; chunk counter
+    li r5, 0                    ; chunk byte index
+    li r21, 1                   ; value written
+outer:
+    ldx.64 r7, r2, r5           ; WRITES r7 -- defeats region-scoped hoisting
+    li r9, 0
+    li r10, 32                  ; 32 slots per chunk
+fill:
+    stx.64 r7, r21, r9          ; r7 invariant HERE
+    addi r21, r21, 1
+    addi r9, r9, 8
+    addi r10, r10, -1
+    jnz r10, fill
+    li r9, 0
+    li r10, 32
+sum:
+    ldx.64 r11, r7, r9          ; r7 invariant here too -- a SECOND loop
+    add r12, r12, r11
+    addi r9, r9, 8
+    addi r10, r10, -1
+    jnz r10, sum
+    addi r5, r5, 8
+    addi r6, r6, -1
+    jnz r6, outer
+    halt

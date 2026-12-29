@@ -1,0 +1,5 @@
+; the save area holds 16,384 words, a constant of the spec. Each
+; frame saves all 64 registers, so frames 0..255 fill it exactly and frame
+; 256's save traps: 256 x (save + call) + 1 = 513 steps, at pc 0.
+f:      save r0, r63
+        call f

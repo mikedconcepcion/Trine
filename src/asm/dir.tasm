@@ -1,0 +1,471 @@
+; ---- the directives (asm.c's do_line, mnem[0] == '.') ----------------------------------------------------------
+; Each is entered by do_line's callx with r1, r2 what follows the directive. Data is collected in pass 1 only;
+; .mem, .entry, .data, .zero, .func and .export check their operands in both passes, as asm.c does.
+
+d_mem:  li   r3, 2
+        call split_ops
+        li   r16, 1
+        ne   r17, r0, r16
+        jnz  r17, dm_n
+        call op0
+        call num
+        li   r16, 64
+        lt   r17, r0, r16
+        jnz  r17, dm_bad
+        ldc  r16, 2147483648
+        lt   r17, r16, r0
+        jnz  r17, dm_bad
+        li   r16, 7
+        and  r17, r0, r16
+        jnz  r17, dm_bad
+        li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dm_ret
+        st.64 r45, r0, 48
+dm_ret: ret
+dm_n:   ldd  r1, m_mem1
+        jmp  e_p
+dm_bad: ldd  r1, m_mem2
+        mov  r2, r0
+        ldd  r3, m_mem3
+        jmp  e_pds
+
+d_longn: ldd r1, m_longn                ; a name past 63 bytes, where it is named
+        jmp  e_p
+
+d_entry: li  r3, 2
+        call split_ops
+        li   r16, 1
+        ne   r17, r0, r16
+        jnz  r17, de_n
+        li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, de_ret
+        call op0
+        sub  r22, r2, r1                ; at most 63 bytes
+        li   r16, 63
+        lt   r17, r16, r22
+        jnz  r17, d_longn
+        ld.64 r24, r45, 64
+        li   r25, 0
+        mov  r26, r40
+        mov  r27, r1
+        copy r24, r26, r22
+        st.64 r45, r22, 72
+        li   r16, 1
+        st.64 r45, r16, 56
+de_ret: ret
+de_n:   ldd  r1, m_entry1
+        jmp  e_p
+
+d_data: save r8, r10
+        li   r3, 2
+        call split_ops
+        li   r16, 1
+        ne   r17, r0, r16
+        jnz  r17, dd_n
+        call op0
+        mov  r8, r1
+        mov  r9, r2
+        ldx.8 r17, r40, r8
+        and  r17, r17, r39
+        addi r17, r17, 256
+        ldx.8 r17, r35, r17
+        jz   r17, dd_mal
+        addi r10, r8, 1
+dd_lc:  lt   r16, r10, r9
+        jz   r16, dd_ok
+        ldx.8 r17, r40, r10
+        and  r17, r17, r39
+        addi r17, r17, 512
+        ldx.8 r17, r35, r17
+        jz   r17, dd_ill
+        addi r10, r10, 1
+        jmp  dd_lc
+dd_ok:  li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dd_ret
+        sub  r10, r9, r8                ; the name's length
+        li   r16, 63
+        lt   r17, r16, r10
+        jnz  r17, d_longn
+        li   r1, 2
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r10
+        call sym_find
+        jnz  r0, dd_dup
+dd_prev: jz  r61, dd_lim                ; the item before has bytes
+        mov  r1, r60
+        addi r2, r61, -1
+        li   r16, 4
+        shl  r2, r2, r16
+        call ca_at
+        addi r16, r1, 8
+        ldx.32 r17, r0, r16
+        jnz  r17, dd_lim
+        ldx.64 r2, r0, r1
+        ldd  r1, m_ditem
+        ldd  r3, m_isempty
+        jmp  e_rec
+dd_lim: ldc  r16, 262144
+        lt   r17, r61, r16
+        jz   r17, dd_many
+        li   r1, 2
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r10
+        mov  r5, r61
+        call sym_put
+        mov  r8, r0                     ; its name's record (the first of a kept name)
+        mov  r1, r60
+        li   r16, 4
+        shl  r2, r61, r16
+        call ca_at
+        stx.64 r0, r8, r1               ; its size, at +8, is 0: a chunk starts zeroed
+        addi r61, r61, 1
+dd_ret: ret
+dd_n:   ldd  r1, m_data1
+        jmp  e_p
+dd_mal: ldd  r1, m_maldat
+        jmp  e_p
+dd_ill: ldd  r1, m_illdat
+        mov  r2, r8
+        mov  r3, r9
+        ldd  r4, m_q
+        jmp  e_pvs
+dd_dup: ldd  r1, m_dupdat
+        mov  r2, r8
+        mov  r3, r9
+        ldd  r4, m_q
+        jmp  e_pvs
+dd_many: ldd r1, m_manyit
+        jmp  e_p
+
+d_zero: li   r3, 2
+        call split_ops
+        li   r16, 1
+        ne   r17, r0, r16
+        jnz  r17, dz_n
+        call op0
+        call num
+        li   r16, 1
+        lt   r17, r0, r16
+        jnz  r17, dz_bad
+        ldc  r16, 65534
+        lt   r17, r16, r0
+        jnz  r17, dz_bad
+        li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dz_ret
+        li   r1, 0                      ; zeros
+        li   r2, 0
+        mov  r3, r0
+        call push_data
+dz_ret: ret
+dz_n:   ldd  r1, m_zero1
+        jmp  e_p
+dz_bad: ldd  r1, m_zero2
+        mov  r2, r0
+        ldd  r3, m_zero3
+        jmp  e_pds
+
+; d_func, d_export: a name a host or callx may use, at most 63 bytes; a duplicate is an error.
+d_func: li   r3, 3                      ; the table of names
+        li   r4, 16                     ; ST's count; its list is at +8
+        ldd  r5, m_func1
+        ldd  r6, m_dupfn
+        jmp  d_name
+d_export: li r3, 4
+        li   r4, 32
+        ldd  r5, m_exp1
+        ldd  r6, m_dupex
+d_name: save r8, r12
+        mov  r10, r3
+        mov  r11, r4
+        mov  r12, r6
+        mov  r8, r5
+        li   r3, 2
+        call split_ops
+        li   r16, 1
+        ne   r17, r0, r16
+        jnz  r17, dn_n
+        li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, dn_ret
+        call op0
+        mov  r8, r1
+        sub  r9, r2, r1
+        li   r16, 63
+        lt   r17, r16, r9
+        jnz  r17, d_longn
+        mov  r1, r10
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r9
+        call sym_find
+        jnz  r0, dn_dup
+        mov  r1, r10
+        mov  r2, r40
+        mov  r3, r8
+        mov  r4, r9
+        ldx.64 r5, r45, r11             ; its index
+        call sym_put
+        mov  r8, r0
+        addi r16, r11, 8
+        ldx.64 r1, r45, r16
+        ldx.64 r2, r45, r11
+        li   r16, 4
+        shl  r2, r2, r16
+        call ca_at
+        stx.64 r0, r8, r1
+        ldx.64 r16, r45, r11
+        addi r16, r16, 1
+        stx.64 r45, r16, r11
+dn_ret: ret
+dn_n:   mov  r1, r8
+        jmp  e_p
+dn_dup: mov  r1, r12
+        mov  r2, r8
+        add  r3, r8, r9
+        ldd  r4, m_q
+        jmp  e_pvs
+
+d_ascii: li  r16, 1
+        ne   r17, r43, r16
+        jnz  r17, da_ret
+        save r8, r12
+        call trim
+        mov  r8, r0
+        mov  r9, r1
+        eq   r16, r8, r9
+        jnz  r16, da_one
+        ldx.8 r17, r40, r8
+        li   r16, 34                    ; '"'
+        ne   r16, r17, r16
+        jnz  r16, da_one
+        ld.64 r10, r45, 88              ; the bytes go to TMP first
+        li   r11, 0
+        addi r12, r8, 1
+da_lp:  lt   r16, r12, r9
+        jz   r16, da_unt
+        ldx.8 r17, r40, r12
+        li   r16, 34
+        eq   r16, r17, r16
+        jnz  r16, da_cl
+        li   r16, 92                    ; '\'
+        ne   r16, r17, r16
+        jnz  r16, da_put
+        addi r12, r12, 1
+        li   r17, 63                    ; '?': asm.c's stand-in when nothing follows the '\'
+        lt   r16, r12, r9
+        jz   r16, da_esc
+        ldx.8 r17, r40, r12
+        li   r16, 110
+        eq   r18, r17, r16
+        jz   r18, da_t
+        li   r17, 10
+        jmp  da_put
+da_t:   li   r16, 116
+        eq   r18, r17, r16
+        jz   r18, da_r
+        li   r17, 9
+        jmp  da_put
+da_r:   li   r16, 114
+        eq   r18, r17, r16
+        jz   r18, da_0
+        li   r17, 13
+        jmp  da_put
+da_0:   li   r16, 48
+        eq   r18, r17, r16
+        jz   r18, da_bq
+        li   r17, 0
+        jmp  da_put
+da_bq:  li   r16, 92
+        eq   r18, r17, r16
+        jnz  r18, da_put
+        li   r16, 34
+        eq   r18, r17, r16
+        jnz  r18, da_put
+        li   r16, 120
+        eq   r18, r17, r16
+        jz   r18, da_esc
+        addi r19, r12, 1                ; \x: two hex digits
+        lt   r16, r19, r9
+        jz   r16, da_xb
+        ldx.8 r20, r40, r19
+        and  r20, r20, r39
+        addi r20, r20, 768
+        ldx.8 r20, r35, r20
+        li   r16, 0
+        lt   r16, r20, r16
+        jnz  r16, da_xb
+        addi r19, r12, 2
+        lt   r16, r19, r9
+        jz   r16, da_xb
+        ldx.8 r21, r40, r19
+        and  r21, r21, r39
+        addi r21, r21, 768
+        ldx.8 r21, r35, r21
+        li   r16, 0
+        lt   r16, r21, r16
+        jnz  r16, da_xb
+        li   r16, 4
+        shl  r17, r20, r16
+        or   r17, r17, r21
+        addi r12, r12, 2
+da_put: stx.8 r10, r17, r11
+        addi r11, r11, 1
+        addi r12, r12, 1
+        jmp  da_lp
+da_cl:  addi r12, r12, 1                ; after the closing '"' nothing may follow (the view ends in no space)
+        lt   r16, r12, r9
+        jnz  r16, da_txt
+        jz   r11, da_emp
+        mov  r1, r10
+        li   r2, 0
+        mov  r3, r11
+        call push_data
+        ret
+da_ret: ret
+da_one: ldd  r1, m_ascii1
+        jmp  e_p
+da_unt: ldd  r1, m_unterm
+        jmp  e_p
+da_txt: ldd  r1, m_textaf
+        jmp  e_p
+da_emp: ldd  r1, m_emptys
+        jmp  e_p
+da_xb:  ldd  r1, m_xhex
+        jmp  e_p
+da_esc: mov  r20, r17
+        call e_begin
+        ldd  r1, m_unkesc
+        call e_lit
+        mov  r1, r20
+        call e_chr
+        ldd  r1, m_q
+        call e_lit
+        jmp  fail
+
+d_byte: li   r3, 1
+        jmp  values
+d_i16:  li   r3, 2
+        jmp  values
+d_i32:  li   r3, 4
+        jmp  values
+d_i64:  li   r3, 8
+
+; values: r1, r2 what follows; r3 the width (1, 2, 4 or 8): asm.c's data_values, pass 1 only. Each value is checked
+; and pushed before the next is read.
+values: li   r16, 1
+        ne   r17, r43, r16
+        jnz  r17, va_ret
+        save r8, r11
+        mov  r8, r3
+        li   r3, 64
+        call split_ops
+        jz   r0, va_none
+        mov  r9, r0
+        li   r10, 0
+va_lp:  lt   r16, r10, r9
+        jz   r16, va_end
+        li   r16, 4
+        shl  r17, r10, r16
+        ldx.64 r1, r46, r17
+        addi r17, r17, 8
+        ldx.64 r2, r46, r17
+        call num
+        mov  r11, r0
+        li   r16, 8
+        eq   r17, r8, r16
+        jnz  r17, va_put
+        shl  r18, r8, r38               ; 8 w bits
+        addi r19, r18, -1
+        li   r16, 1
+        shl  r19, r16, r19
+        neg  r20, r19                   ; lo
+        shl  r21, r16, r18
+        addi r21, r21, -1               ; hi
+        lt   r17, r11, r20
+        jnz  r17, va_fit
+        lt   r17, r21, r11
+        jnz  r17, va_fit
+va_put: st.64 r62, r11, 40              ; little-endian, MB at 40
+        mov  r1, r62
+        li   r2, 40
+        mov  r3, r8
+        call push_data
+        addi r10, r10, 1
+        jmp  va_lp
+va_end: ret
+va_ret: ret
+va_none: ldd r1, m_novals
+        jmp  e_p
+va_fit: mov  r20, r11
+        mov  r21, r8
+        call e_begin
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_nofit
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        ldd  r1, m_byte
+        call e_lit
+        li   r16, 1
+        eq   r16, r21, r16
+        jnz  r16, fail
+        li   r1, 115                    ; 's'
+        call e_chr
+        jmp  fail
+
+; push_data: r1 a source object (0: zeros), r2 an offset in it, r3 n: n bytes onto the current data item (asm.c's
+; push_bytes: an item first, and at most 65,534 bytes in one).
+push_data:
+        save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        jz   r61, pd_none
+        mov  r1, r60
+        addi r2, r61, -1
+        li   r16, 4
+        shl  r2, r2, r16
+        call ca_at
+        mov  r11, r0
+        mov  r12, r1
+        addi r16, r12, 8
+        ldx.32 r17, r11, r16
+        add  r17, r17, r10
+        ldc  r18, 65534
+        lt   r19, r18, r17
+        jnz  r19, pd_big
+        stx.32 r11, r17, r16
+pd_lp:  jz   r10, pd_ret
+        mov  r1, r58
+        mov  r2, r59
+        call ca_at                      ; a chunk starts zeroed, so zeros only move NDAT
+        li   r16, 32768
+        sub  r16, r16, r1
+        mov  r11, r10
+        lt   r17, r16, r11
+        jz   r17, pd_k
+        mov  r11, r16
+pd_k:   jz   r8, pd_adv
+        mov  r20, r0
+        mov  r21, r1
+        mov  r22, r8
+        mov  r23, r9
+        copy r20, r22, r11
+pd_adv: add  r59, r59, r11
+        add  r9, r9, r11
+        sub  r10, r10, r11
+        jmp  pd_lp
+pd_ret: ret
+pd_none: ldd r1, m_nodata
+        jmp  e_p
+pd_big: ldx.64 r2, r11, r12
+        ldd  r1, m_ditem
+        ldd  r3, m_exceed
+        jmp  e_rec

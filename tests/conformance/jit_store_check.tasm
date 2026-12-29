@@ -1,0 +1,34 @@
+; the store rule's replacement. r2 is widened over r4's header as in jit_forged_fake_header, and it is NOT
+; cached: r4, r20 and r21 are stored through in the inner loop, deeper, and take the three slots. Without the
+; check the JIT would store through r4's cached base and halt.
+.mem 65536
+li r1, 16
+alloc.pool r4, r1           ; payload 65520, header 65512
+li r1, 64
+alloc.pool r5, r1           ; payload 65448, header 65440
+ldc r9, 274877972481        ; 1 | 1 << 16 | 64 << 32: gen 1, epoch 1, size 64, pool
+st.64 r5, r9, 0             ; the fake header, at 65448
+addi r2, r5, 8              ; r2: offset 65456, length 64, gen 1
+li r1, 16
+alloc.pool r20, r1          ; payload 65424
+alloc.pool r21, r1          ; payload 65400
+alloc.pool r6, r1           ; payload 65376; ends the region before the door
+ldc r9, 2147483648
+li r12, 56
+li r13, 0
+li r10, 0                   ; i
+li r11, 2                   ; n
+outer:
+stx.64 r2, r9, r12          ; pc 16: r2[56] is 65512, r4's header
+li r14, 0                   ; j
+inner:
+stx.64 r4, r14, r13         ; pc 18: traps gen
+stx.64 r20, r14, r13
+stx.64 r21, r14, r13
+addi r14, r14, 1
+lt r1, r14, r11
+jnz r1, inner
+addi r10, r10, 1
+lt r1, r10, r11
+jnz r1, outer
+halt

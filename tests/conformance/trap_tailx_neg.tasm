@@ -1,0 +1,5 @@
+; a negative index is a huge unsigned one: tailx traps func.
+.func f
+        li   r1, -1
+        tailx r1                   ; pc 1
+f:      ret

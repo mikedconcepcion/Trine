@@ -1,0 +1,8 @@
+trap 7 step-budget
+pc 5
+steps 5
+r0 1
+r1 1
+r2 2
+r3 3
+r4 4

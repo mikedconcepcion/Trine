@@ -1,0 +1,21 @@
+; jit_branch_chain again, its loop split by `vop`. `vop` is the one instruction still never compiled. Each
+; `vop` here never runs; it splits the loop into three regions, and every pass crosses three boundaries. The
+; result and the step count must equal the interpreter's; tests/test_budget.c stops it at every step.
+.mem 4096
+        li   r1, 0               ; i
+        li   r2, 40              ; n
+        li   r3, 0               ; acc
+        li   r4, 7
+        li   r7, 0
+loop:   addi r1, r1, 1
+        lt   r5, r2, r1          ; i > n: never
+        jz   r5, ok1
+        vop  r10                 ; never runs
+ok1:    mul  r6, r1, r4
+        add  r3, r3, r6          ; acc = 7 * (1 + 2 + ... + i)
+        lt   r5, r3, r7          ; acc < 0: never
+        jz   r5, ok2
+        vop  r10                 ; never runs
+ok2:    lt   r5, r1, r2
+        jnz  r5, loop
+        halt                     ; pc 16: 5 + 40 * 9 + 1 = 366 steps, acc = 7 * 820 = 5740

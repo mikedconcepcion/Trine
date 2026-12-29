@@ -1,0 +1,15 @@
+; integer ALU, one of each
+    li   r1, 100
+    li   r2, 7
+    add  r3, r1, r2
+    sub  r4, r1, r2
+    mul  r5, r1, r2
+    div  r6, r1, r2
+    mod  r7, r1, r2
+    neg  r8, r2
+    and  r9, r1, r2
+    or   r10, r1, r2
+    xor  r11, r1, r2
+    not  r12, r2
+    addi r13, r1, -50
+    halt

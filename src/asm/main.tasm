@@ -1,0 +1,346 @@
+; Trine's assembler, written in Trine. Source text on standard input, a TRN0 image on standard output:
+;
+;     trine run build/tasm.tbin --grant stdin --grant stdout --grant stderr < prog.tasm > prog.tbin
+;
+; It gives what src/asm.c gives, byte for byte, errors included: the same two passes, the same checks in the same
+; order, the same messages. On an error it writes "line N: message" and a newline to standard error and stops with
+; `trap 1`. build.sh tasm joins src/asm/*.tasm in this order: main, line, form, dir, num, sym, out, err, ops.
+;
+; Memory: Trine's largest object is 65,534 bytes, so every array is chunks of 32 KiB under a directory of 1,024
+; chunk references (8 KiB). What the program takes is counted (zalloc): past 32 MiB less 64 KiB it says "out of
+; memory", asm.c's wording, the one limit asm.c does not have.
+;
+; Registers:
+;   r0 a result     r1-r7 arguments     r8-r15 kept by whoever saves them     r16-r34 scratch
+;   r35 CT   the byte classes (sym.tasm: init_ctype)       r36 15, r37 32767: a byte position's chunk and offset
+;   r38 3    (a chunk's slot in a directory is 8 bytes)     r39 255
+;   r40 LB   the line (528 bytes)       r41 LN   its length, as C's string     r42 LINE its number (0 after a pass)
+;   r43 PASS 1 or 2                     r44 PC   instructions so far this pass  r45 ST   the state below
+;   r46 OPV  the operands: n views, (start, end) at 16 i (1 KiB)               r47 SRC  the source's chunks
+;   r48 SLEN its bytes                  r49 SPOS the next line's start          r50 CODE the words' chunks
+;   r55 BKT  the names' hash buckets    r56 CST  the constants' chunks          r57 NCST their count
+;   r58 DAT  the data bytes' chunks     r59 NDAT their count                    r60 ITEM the data items (16 bytes:
+;   the record of the name, then the size)   r61 NDIT their count               r62 MB   64 bytes of scratch
+;   (the mnemonic, lowercased, at 0; a constant's key at 32; a value's bytes at 40)
+; ST, the state object:
+;   +0 EB the message (2 KiB)  +8 its length  +16 NFN the .funcs  +24 FNL their list (16 bytes: record, address)
+;   +32 NEX the .exports  +40 EXL their list  +48 NMEM .mem  +56 an .entry was given  +64 ENTB its name (64)
+;   +72 its length  +80 the bytes taken  +88 TMP 32 KiB (reading; .ascii; the image's tables)  +96 the entry's pc
+;   +104 TMP's fill when writing
+; Names (sym.tasm) have a table each: 1 labels, 2 data items, 3 .funcs, 4 .exports, 5 instructions, 6 directives,
+; 7 constants.
+
+.mem 33554432
+.entry main
+
+.func f_none                    ; 0-11: the instruction forms, in optab's order (do_line: callx by form)
+.func f_rrr
+.func f_rr
+.func f_r
+.func f_ri
+.func f_rri
+.func f_mem
+.func f_target
+.func f_rtarget
+.func f_const
+.func f_imm
+.func f_data
+.func d_mem                     ; 12-22: the directives, in dirtab's order (do_line: callx by directive)
+.func d_entry
+.func d_data
+.func d_ascii
+.func d_byte
+.func d_i16
+.func d_i32
+.func d_i64
+.func d_zero
+.func d_func
+.func d_export
+
+main:   li   r36, 15
+        li   r37, 32767
+        li   r38, 3
+        li   r39, 255
+        li   r16, 256
+        alloc.arena r45, r16            ; ST, counted by hand: zalloc keeps its count in it
+        li   r16, 264
+        st.64 r45, r16, 80
+        li   r1, 2048
+        call zalloc
+        st.64 r45, r0, 0                ; EB
+        li   r1, 528
+        call zalloc
+        mov  r40, r0                    ; LB
+        li   r1, 1024
+        call zalloc
+        mov  r46, r0                    ; OPV
+        li   r1, 64
+        call zalloc
+        mov  r62, r0                    ; MB
+        li   r1, 64
+        call zalloc
+        st.64 r45, r0, 64               ; ENTB
+        li   r1, 32768
+        call zalloc
+        st.64 r45, r0, 88               ; TMP
+        li   r1, 1280
+        call zalloc
+        mov  r35, r0                    ; CT
+        li   r1, 8192
+        call zalloc
+        mov  r47, r0
+        li   r1, 8192
+        call zalloc
+        mov  r50, r0
+        li   r1, 8192
+        call zalloc
+        mov  r55, r0
+        li   r1, 8192
+        call zalloc
+        mov  r56, r0
+        li   r1, 8192
+        call zalloc
+        mov  r58, r0
+        li   r1, 8192
+        call zalloc
+        mov  r60, r0
+        li   r1, 8192
+        call zalloc
+        st.64 r45, r0, 24               ; FNL
+        li   r1, 8192
+        call zalloc
+        st.64 r45, r0, 40               ; EXL
+        li   r8, 0                      ; the buckets: 32,768 of 8 bytes, 8 chunks, all made now
+mn_bk:  li   r16, 64
+        lt   r17, r8, r16
+        jz   r17, mn_bd
+        li   r1, 32768
+        call zalloc
+        stx.64 r55, r0, r8
+        addi r8, r8, 8
+        jmp  mn_bk
+mn_bd:  ldc  r16, 65536
+        st.64 r45, r16, 48              ; .mem's default
+        li   r48, 0
+        li   r57, 0
+        li   r59, 0
+        li   r61, 0
+        li   r42, 0
+        call init_ctype
+        call init_ops
+        call read_src
+        li   r43, 1
+        call run_pass
+        call after_pass1
+        li   r43, 2
+        call run_pass
+        call after_pass2
+        call write_image
+        halt
+
+; run_pass: every line of the source through do_line, in pass r43 (asm.c's run_pass).
+run_pass:
+        save r8, r8
+        li   r42, 0
+        li   r49, 0
+        li   r44, 0
+rp_lp:  addi r42, r42, 1
+        call read_line
+        mov  r8, r0
+        call do_line
+        jnz  r8, rp_lp
+        ret
+
+; read_src: standard input, to its end, into SRC (SLEN bytes).
+read_src:
+        save r8, r11
+        ld.64 r8, r45, 88               ; TMP
+rs_lp:  li   r1, 0
+        mov  r2, r8
+        li   r3, 32768
+        host 1                          ; READ: what has arrived, 0 at the end
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, e_read
+        jz   r0, rs_ret
+        mov  r9, r0                     ; n
+        li   r10, 0                     ; taken from TMP
+rs_cp:  jz   r9, rs_lp
+        mov  r1, r47
+        mov  r2, r48
+        call ca_at                      ; r0 the chunk, r1 the offset in it
+        li   r16, 32768
+        sub  r16, r16, r1               ; its room
+        mov  r11, r9
+        lt   r17, r16, r11
+        jz   r17, rs_k
+        mov  r11, r16
+rs_k:   mov  r20, r0
+        mov  r21, r1
+        mov  r22, r8
+        mov  r23, r10
+        copy r20, r22, r11
+        add  r48, r48, r11
+        add  r10, r10, r11
+        sub  r9, r9, r11
+        jmp  rs_cp
+rs_ret: ret
+
+; read_line: the line at SPOS into LB. LN is its length (a final '\r' dropped), and LB[LN] is 0. r0 = 1 if a
+; '\n' ended it, 0 at the source's end.
+read_line:
+        save r8, r9
+        sub  r8, r48, r49               ; what is left
+        li   r16, 512
+        lt   r17, r8, r16
+        jnz  r17, rl_m
+        mov  r8, r16                    ; m: at most 512 bytes are looked at
+rl_m:   jz   r8, rl_scan
+        mov  r1, r47
+        mov  r2, r49
+        call ca_at
+        mov  r22, r0
+        mov  r23, r1
+        li   r16, 32768
+        sub  r16, r16, r23              ; what that chunk holds from SPOS
+        mov  r24, r8
+        lt   r17, r16, r24
+        jz   r17, rl_c1
+        mov  r24, r16
+rl_c1:  mov  r20, r40
+        li   r21, 0
+        copy r20, r22, r24
+        sub  r9, r8, r24
+        jz   r9, rl_scan
+        mov  r1, r47                    ; the rest, from the next chunk's start
+        add  r2, r49, r24
+        call ca_at
+        mov  r22, r0
+        mov  r23, r1
+        mov  r20, r40
+        mov  r21, r24
+        copy r20, r22, r9
+rl_scan: li  r16, 0                     ; i
+        li   r18, 600                   ; the first NUL: none yet
+        li   r19, 11
+rl_lp:  lt   r17, r16, r8
+        jz   r17, rl_end
+        ldx.8 r20, r40, r16
+        ltu  r17, r20, r19              ; below 11 (a byte past 127 loads negative: not below)
+        jnz  r17, rl_low
+rl_nx:  addi r16, r16, 1
+        jmp  rl_lp
+rl_low: li   r17, 10
+        eq   r17, r20, r17
+        jnz  r17, rl_nl
+        jnz  r20, rl_nx
+        li   r17, 600
+        ne   r17, r18, r17
+        jnz  r17, rl_nx
+        mov  r18, r16
+        jmp  rl_nx
+rl_end: li   r17, 512
+        eq   r17, r8, r17
+        jnz  r17, rl_long
+        li   r0, 0
+        jmp  rl_len
+rl_nl:  li   r0, 1
+rl_len: add  r49, r49, r16              ; r16 is the line's length
+        add  r49, r49, r0               ; and past its '\n'
+        mov  r41, r16
+        jz   r16, rl_nul
+        addi r17, r16, -1
+        ldx.8 r20, r40, r17
+        li   r21, 13
+        ne   r21, r20, r21
+        jnz  r21, rl_nul
+        mov  r41, r17                   ; a final '\r' goes (CRLF)
+rl_nul: lt   r17, r18, r41
+        jz   r17, rl_z
+        ldd  r1, m_nulb                 ; a NUL byte in the line
+        jmp  e_p
+rl_z:   li   r17, 0
+        stx.8 r40, r17, r41
+        ret
+rl_long: ldd r1, m_long
+        jmp  e_p
+
+; after_pass1: asm.c's checks between the passes, at line 0: the last data item has bytes; every .func and
+; .export names a label (their addresses are kept for the image).
+after_pass1:
+        save r8, r11
+        li   r42, 0
+        jz   r61, ap_fn
+        mov  r1, r60
+        addi r2, r61, -1
+        li   r16, 4
+        shl  r2, r2, r16
+        call ca_at
+        addi r16, r1, 8
+        ldx.32 r17, r0, r16
+        jnz  r17, ap_fn
+        ldx.64 r2, r0, r1
+        ldd  r1, m_ditem
+        ldd  r3, m_isempty
+        jmp  e_rec
+ap_fn:  li   r11, 16                    ; ST's count, then its list at +8: .funcs, then .exports
+ap_ls:  li   r8, 0
+ap_lp:  ldx.64 r16, r45, r11
+        lt   r17, r8, r16
+        jz   r17, ap_nx
+        addi r16, r11, 8
+        ldx.64 r1, r45, r16
+        li   r16, 4
+        shl  r2, r8, r16
+        call ca_at
+        mov  r9, r0
+        mov  r10, r1
+        ldx.64 r2, r9, r10              ; the name's record
+        ld.8 r4, r2, 16
+        li   r3, 18
+        li   r1, 1
+        call sym_find
+        jz   r0, ap_bad
+        addi r16, r10, 8
+        stx.32 r9, r1, r16
+        addi r8, r8, 1
+        jmp  ap_lp
+ap_nx:  li   r16, 16
+        ne   r17, r11, r16
+        jnz  r17, ap_ret
+        li   r11, 32
+        jmp  ap_ls
+ap_ret: ret
+ap_bad: ldx.64 r2, r9, r10
+        ldd  r1, m_funcq
+        li   r16, 16
+        eq   r17, r11, r16
+        jnz  r17, ap_b2
+        ldd  r1, m_expq
+ap_b2:  ldd  r3, m_notlab
+        jmp  e_rec
+
+; after_pass2: asm.c's checks after the last pass, at line 0: some code, and the .entry label.
+after_pass2:
+        li   r42, 0
+        jnz  r44, a2_en
+        ldd  r1, m_noins
+        jmp  e_p
+a2_en:  li   r16, 0
+        st.64 r45, r16, 96
+        ld.64 r16, r45, 56
+        jz   r16, a2_ret
+        li   r1, 1
+        ld.64 r2, r45, 64
+        li   r3, 0
+        ld.64 r4, r45, 72
+        call sym_find
+        jz   r0, a2_bad
+        st.64 r45, r1, 96
+a2_ret: ret
+a2_bad: ldd  r1, m_entnf
+        ld.64 r2, r45, 64
+        li   r3, 0
+        ld.64 r4, r45, 72
+        ldd  r5, m_entnf2
+        jmp  e_prs

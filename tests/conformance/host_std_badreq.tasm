@@ -1,0 +1,23 @@
+;;flags --grant stdout
+; malformed requests are values, never traps, and never a read past
+; a buffer: a forged buffer, a count one past the object, a negative count, and
+; a handle that does not exist.
+.data msg
+        .ascii "hi\n"
+        li   r1, 1                 ; pc 0: standard output
+        li   r2, 64                ; pc 1: a forged reference
+        li   r3, 3                 ; pc 2
+        host 2                     ; pc 3: BAD_REQUEST -3
+        mov  r10, r0               ; pc 4
+        ldd  r2, msg               ; pc 5
+        li   r3, 4                 ; pc 6: one byte past the 3-byte item
+        host 2                     ; pc 7: BAD_REQUEST -3
+        mov  r11, r0               ; pc 8
+        li   r3, -1                ; pc 9: a negative count
+        host 2                     ; pc 10: BAD_REQUEST -3
+        mov  r12, r0               ; pc 11
+        li   r1, 7                 ; pc 12: no such handle
+        li   r3, 3                 ; pc 13
+        host 2                     ; pc 14: BAD_HANDLE -2
+        li   r2, 0                 ; pc 15
+        halt                       ; pc 16

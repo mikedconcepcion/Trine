@@ -1,0 +1,10 @@
+; reset rewinds the arena and bumps the epoch; the new object reuses the base
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    reset
+    alloc.arena r3, r1
+    li r4, 7
+    st.64 r3, r4, 0
+    ld.64 r5, r3, 0
+    halt

@@ -1,0 +1,14 @@
+; a forged reference (the freed block's generation, 2) writes its link: an odd offset. The next
+; allocation of that class finds the block fails its checks, empties the class's ring and traps alloc (12).
+.mem 4096
+        jmp  go
+go:
+        li   r1, 40
+        alloc.pool r2, r1
+        free r2
+        ldc  r3, 281474976710656
+        add  r4, r2, r3
+        li   r5, 3
+        st.64 r4, r5, 0
+        alloc.pool r6, r1
+        halt

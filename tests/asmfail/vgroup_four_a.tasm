@@ -1,0 +1,3 @@
+; vgroup.f64 names four registers from each operand: a table at r62 has no slots and no groups.
+        vgroup.f64 r62, r5, r9
+        halt

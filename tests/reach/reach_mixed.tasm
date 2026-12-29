@@ -1,0 +1,16 @@
+; request numbers out of order and repeated, two after `halt`
+; that no run reaches, two in a function only `callx` enters, and both ends
+; of the range. Eight sites, seven numbers, listed in ascending order.
+.func f
+        host 5
+        li   r1, @f
+        callx r1
+        host 1
+        host 5
+        halt
+        host 4096                  ; unreachable, still counted
+        host 100                   ; an unassigned standard number
+        host 0
+f:      host 7
+        host 262143
+        ret

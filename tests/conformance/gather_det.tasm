@@ -1,0 +1,72 @@
+;;workers 1,2,4,12
+;;flags --max-steps 400000000
+; DETERMINISM GATE for GATHER. 64 chunks x 4096 rows = 262144 random accesses,
+; past the calibrated threshold so Dispatch partitions it. The answer must be
+; identical at 1, 2, 4 and 12 workers.
+;
+; GATHER reduces with integer addition, so a per-WORKER partial is sound here
+; and the gate is cheap to satisfy -- unlike float_scan_det, which needed the
+; partial kept per chunk. That contrast is the point of running both.
+;
+; Indices are an LCG masked into range, so they scatter across all 64 chunks
+; and the access pattern is genuinely random rather than a permutation the
+; hardware could learn.
+.mem 8388608
+.entry main
+main:
+    li  r22, 33
+    ldc r20, 6364136223846793005
+    li  r21, 1
+    ldc r3, 32768
+    ldc r30, 64
+    ldc r1, 512
+    alloc.arena r2, r1              ; data vector
+    alloc.arena r14, r1             ; index vector
+    ldc r15, 262143                 ; total - 1, for masking indices in range
+    li  r5, 0
+    mov r4, r30
+fill_chunks:
+    alloc.arena r6, r3              ; data chunk
+    stx.64 r2, r6, r5
+    alloc.arena r16, r3             ; index chunk
+    stx.64 r14, r16, r5
+    li  r7, 0
+    ldc r8, 4096
+fillrow:
+    mul r21, r21, r20
+    shr r9, r21, r22
+    stx.64 r6, r9, r7               ; data value
+    mul r21, r21, r20
+    shr r17, r21, r22
+    and r17, r17, r15               ; index, masked into [0, 262144)
+    stx.64 r16, r17, r7
+    addi r7, r7, 8
+    addi r8, r8, -1
+    jnz r8, fillrow
+    addi r5, r5, 8
+    addi r4, r4, -1
+    jnz r4, fill_chunks
+
+    li  r10, 16
+    alloc.arena r11, r10
+    li  r10, 64
+    alloc.arena r12, r10
+    li  r13, 6
+    st.16 r12, r13, 0               ; kind = TV_GATHER
+    li  r13, 2
+    st.16 r12, r13, 2               ; acc  = TA_I64
+    ldc r13, 262144
+    st.32 r12, r13, 4
+    st.64 r12, r11, 8               ; REF0 = destination
+    st.64 r12, r14, 16              ; REF1 = index vector
+    st.64 r12, r2, 24               ; REF2 = data vector
+    ldc r13, 64
+    st.64 r12, r13, 40              ; P1 = nchunk
+    ldc r13, 4096
+    st.64 r12, r13, 48              ; P2 = rows
+
+    vop r12
+
+    ld.64 r18, r11, 0
+    ld.64 r19, r11, 8
+    halt

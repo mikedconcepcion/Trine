@@ -1,0 +1,43 @@
+;;needs float
+; The verbs' one float result is float_scan_nan's; the instructions that pass a NaN's bits on unchanged are
+; float_nan_except's.
+    ldc r1, 9218868437227405312     ; +inf
+    ldc r2, -4503599627370496       ; -inf
+    li r3, 0
+    fadd r4, r1, r2                 ; inf + -inf
+    fsub r5, r1, r1                 ; inf - inf
+    fmul r6, r3, r1                 ; 0 * inf
+    fdiv r7, r1, r1                 ; inf / inf
+    ldc r8, -4616189618054758400    ; -1.0
+    fsqrt r9, r8                    ; of a negative
+    ldc r10, -2251799813684138      ; 0xFFF8000000000456: a NaN, sign set, with a payload
+    fsqrt r11, r10                  ; of that NaN
+    fmul r12, r10, r3               ; that NaN as an operand
+    fsub r13, r3, r10
+    ldc r14, 4290772993             ; 0xFFC00001: a binary32 NaN, sign set, with a payload
+    s2f r15, r14
+    f2s r16, r10
+    li r27, 128
+    alloc.arena r17, r27            ; x: 32 binary32, r18 its byte offset
+    li r18, 0
+    alloc.arena r19, r27            ; y: all +0
+    li r20, 0
+    ldc r28, 2139095040             ; 0x7F800000: +inf
+    li r29, 0
+fx: stx.32 r17, r28, r29
+    addi r29, r29, 4
+    li r30, 128
+    lt r31, r29, r30
+    jnz r31, fx
+    st.32 r17, r14, 12              ; x[3] the signed NaN
+    li r21, 16
+    vdot.f32 r21, r17, r19          ; inf * 0, and a NaN operand
+    li r22, 32
+    vdot.f32x16 r22, r17, r19
+    li r23, 16
+    vdot2.f32 r23, r17, r19         ; r24 = x.x
+    li r25, 32
+    vdot2.f32x16 r25, r17, r19      ; r26 = x.x
+    li r27, 3
+    vdot.f32 r27, r17, r19          ; three elements, no NaN among them: inf * 0
+    halt

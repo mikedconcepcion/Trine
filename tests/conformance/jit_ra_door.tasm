@@ -1,0 +1,20 @@
+; another region jumps into the MIDDLE of a loop whose values live in machine registers. Each
+; `host` is never compiled and never runs here, so the program is three regions; `jmp mid` in the third leaves
+; through the chain and arrives at mid's door in the second, which must load the loop's registers, because the
+; loop's pre-header never ran. r6 = 10 * 5 + 7 * (0 + 1 + ... + 9) = 365.
+.mem 4096
+        li   r1, 0               ; i
+        li   r2, 10              ; n
+        li   r3, 100             ; overwritten before the loop is reached
+        li   r6, 0
+        jmp  entry
+        host 1                   ; never runs
+loop:   addi r3, r3, 7
+mid:    add  r6, r6, r3
+        addi r1, r1, 1
+        lt   r4, r1, r2
+        jnz  r4, loop
+        halt
+        host 2                   ; never runs
+entry:  li   r3, 5
+        jmp  mid

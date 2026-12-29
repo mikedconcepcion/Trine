@@ -1,0 +1,17 @@
+; a source one byte short traps span (9): 4 elements from byte 1 of a 32-byte object. Checked
+; before the destination (which is also short here), and nothing is written: rC keeps its n.
+.mem 4096
+        jmp  go
+go:     ldd  r3, a
+        li   r4, 1
+        ldd  r1, d
+        li   r2, 0
+        li   r5, 4
+        ldc  r6, -9223372036854775808
+        ldc  r7, 9223372036854775807
+        vsel.f64 r1, r3, r5             ; pc 8
+        halt
+.data a
+        .i64 1, 2, 3, 4
+.data d
+        .i64 0

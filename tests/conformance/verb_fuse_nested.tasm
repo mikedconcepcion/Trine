@@ -1,0 +1,129 @@
+; TV_FUSE — a PARENTHESISED predicate, which a flat chain cannot express.
+;
+; SELECT COUNT(*), SUM(a) WHERE a > 30 AND (b < 15 OR c > 50)
+;
+; A single running mask cannot produce this: the parenthesis is a second
+; accumulator. Stages are therefore a DISJUNCTIVE NORMAL FORM -- FS_AND_* ANDs
+; into the current term, FS_OR_* closes it and opens a new one, and the mask is
+; the OR of the terms. So the predicate goes in as
+;
+;     (a > 30 AND b < 15) OR (a > 30 AND c > 50)
+;
+;   a = [10, 40, 40, 50]
+;   b = [99, 10, 99, 99]
+;   c = [99,  5, 99,  5]
+;
+;   row 0: a=10>30 F                                  -> out
+;   row 1: a>30 T, b<15 T  -> term0 TRUE               -> in,  a=40
+;   row 2: a>30 T, c>50 T  -> term1 TRUE               -> in,  a=40
+;   row 3: a>30 T, b<15 F, c>50 F -> both terms false  -> out
+;
+;   count = 2, sum = 80
+;
+; THE DATA DISCRIMINATES. Under the old left-to-right reading the same stage
+; list means ((a&b)|a)&c, which simplifies to a&c and selects only row 2 --
+; count 1, sum 40. So a kernel that ignored term grouping cannot produce 80 by
+; accident, which is the whole point of choosing these values.
+.mem 65536
+.entry main
+main:
+    li  r1, 32
+    alloc.arena r2, r1              ; column a
+    alloc.arena r3, r1              ; column b
+    alloc.arena r4, r1              ; column c
+    li  r5, 24
+    alloc.arena r6, r5              ; column vector [a, b, c]
+    li  r5, 16
+    alloc.arena r7, r5              ; destination
+    li  r5, 80
+    alloc.arena r8, r5              ; five stages
+
+    li  r9, 10
+    st.64 r2, r9, 0
+    li  r9, 40
+    st.64 r2, r9, 8
+    li  r9, 40
+    st.64 r2, r9, 16
+    li  r9, 50
+    st.64 r2, r9, 24
+    li  r9, 99
+    st.64 r3, r9, 0
+    li  r9, 10
+    st.64 r3, r9, 8
+    li  r9, 99
+    st.64 r3, r9, 16
+    li  r9, 99
+    st.64 r3, r9, 24
+    li  r9, 99
+    st.64 r4, r9, 0
+    li  r9, 5
+    st.64 r4, r9, 8
+    li  r9, 99
+    st.64 r4, r9, 16
+    li  r9, 5
+    st.64 r4, r9, 24
+
+    st.64 r6, r2, 0
+    st.64 r6, r3, 8
+    st.64 r6, r4, 16
+
+    li  r9, 1                       ; stage 0: AND_GT col 0 imm 30  (opens t0)
+    st.16 r8, r9, 0
+    li  r9, 0
+    st.16 r8, r9, 2
+    li  r9, 30
+    st.64 r8, r9, 8
+    li  r9, 2                       ; stage 1: AND_LT col 1 imm 15
+    st.16 r8, r9, 16
+    li  r9, 1
+    st.16 r8, r9, 18
+    li  r9, 15
+    st.64 r8, r9, 24
+    li  r9, 7                       ; stage 2: OR_GT  col 0 imm 30  (opens t1)
+    st.16 r8, r9, 32
+    li  r9, 0
+    st.16 r8, r9, 34
+    li  r9, 30
+    st.64 r8, r9, 40
+    li  r9, 1                       ; stage 3: AND_GT col 2 imm 50
+    st.16 r8, r9, 48
+    li  r9, 2
+    st.16 r8, r9, 50
+    li  r9, 50
+    st.64 r8, r9, 56
+    li  r9, 13                      ; stage 4: FS_SUM col 0
+    st.16 r8, r9, 64
+    li  r9, 0
+    st.16 r8, r9, 66
+
+    li  r10, 64
+    alloc.arena r11, r10
+    li  r12, 7
+    st.16 r11, r12, 0               ; kind = TV_FUSE
+    li  r12, 2
+    st.16 r11, r12, 2               ; acc  = TA_I64
+    li  r12, 16
+    st.32 r11, r12, 4               ; quantity = rows * filters = 4 * 4
+    st.64 r11, r7, 8                ; REF0 = destination
+    st.64 r11, r6, 16               ; REF1 = column vector
+    st.64 r11, r8, 24               ; REF2 = stage array
+    li  r12, 5
+    st.64 r11, r12, 32              ; P0 = nstage
+    li  r12, 1
+    st.64 r11, r12, 40              ; P1 = nchunk
+    li  r12, 4
+    st.64 r11, r12, 48              ; P2 = rows
+
+    vop r11
+
+    ld.64 r20, r7, 0                ; count -> 2
+    ld.64 r21, r7, 8                ; sum   -> 80
+
+    li  r2, 0
+    li  r3, 0
+    li  r4, 0
+    li  r6, 0
+    li  r7, 0
+    li  r8, 0
+    li  r11, 0
+    halt

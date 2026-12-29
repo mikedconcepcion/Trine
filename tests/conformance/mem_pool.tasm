@@ -1,0 +1,7 @@
+; free returns the slot AND bumps its generation, so the new reference differs
+.mem 4096
+    li r1, 64
+    alloc.pool r2, r1
+    free r2
+    alloc.pool r3, r1
+    halt

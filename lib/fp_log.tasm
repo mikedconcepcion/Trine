@@ -1,0 +1,708 @@
+; lib/fp_log.tasm: the natural logarithm of a binary64, correctly rounded.
+;
+;   fp_log  r1 a binary64's bits -> r0 the bits of log(x), correctly rounded to nearest. log(+-0) = -inf,
+;           log(+inf) = +inf, log(1) = +0; a negative number, -inf or a NaN gives the canonical NaN (SPEC 1.1).
+;
+; x = 2^E m, m in [1, 2). The entry i of lib/fp_logtab.tasm (m's top 7 fraction bits) gives inv_i, 10 bits, so that
+; N = M53 inv_i - 2^62 is exact and r = N 2^-62, |r| < 2^-7: log x = E' ln2 + L_i + log1p(r), with E' = E or E + 1
+; and L_i = -log(c_i) or -log(2 c_i), c_i = inv_i / 1024 (1024 and 512 at the ends, where log is r's alone). The
+; fast path (lib/fp_lfast.tasm, binary64) answers when its rounding is decided; else the accurate path here does,
+; in integers: 32-bit limbs at 2^-190, log1p(r) by Horner over 27 terms, an error under (|E'| + 40) 2^-190, which
+; always decides (binary64's hardest log is 2^-115 from a midpoint).
+;
+;
+; Registers (SPEC 4.6, narrowed for a library): only r0-r7 and r16-r31 change; r8-r15 and r32-r63 never do. Join
+; with lib/fp_logtab.tasm, and lib/fp_lfast.tasm on an engine with floats or lib/fp_lnofast.tasm on an integer-only
+; one: the same answers. Self-contained: no other lib/ file is needed. Each block is entered by a forward branch or a call:
+; the JIT reads a backward branch as a loop, and the only ones here are real loops.
+;
+; Kept from the reduction on: r4 E', r5 i, r6 N.
+
+fp_log:
+        li   r0, 0
+        lt   r16, r1, r0
+        jnz  r16, fp_lg_neg             ; the sign bit: -0, a negative number, -inf or a NaN
+        jz   r1, fp_lg_ninf             ; +0
+        li   r0, 52
+        shr  r2, r1, r0                 ; the biased exponent
+        li   r0, 2047
+        eq   r16, r2, r0
+        jnz  r16, fp_lg_top             ; +inf or a NaN
+        ldc  r0, 0x3FF0000000000000
+        eq   r16, r1, r0
+        jnz  r16, fp_lg_one
+        ldc  r0, 0xFFFFFFFFFFFFF
+        and  r3, r1, r0                 ; the fraction
+        jnz  r2, fp_lg_nrm
+        mov  r17, r3                    ; a subnormal: normalized, M53 = its top 53 bits
+        call fp_lg_norm
+        li   r0, 11
+        shr  r3, r17, r0
+        li   r0, -1011
+        sub  r4, r0, r18                ; E = -1011 - the shift
+        jmp  fp_lg_red
+fp_lg_nrm:
+        ldc  r0, 0x10000000000000
+        or   r3, r3, r0                 ; M53
+        addi r4, r2, -1023              ; E
+fp_lg_red:
+        li   r0, 45
+        shr  r5, r3, r0
+        li   r0, 127
+        and  r5, r5, r0                 ; i
+        ldd  r16, fp_linv
+        li   r0, 3
+        shl  r0, r5, r0
+        ldx.64 r16, r16, r0             ; inv_i | up << 16
+        li   r0, 16
+        shr  r17, r16, r0
+        add  r4, r4, r17                ; E'
+        ldc  r0, 0xFFFF
+        and  r16, r16, r0
+        mul  r6, r3, r16
+        ldc  r0, 0x4000000000000000
+        sub  r6, r6, r0                 ; N = M53 inv_i - 2^62, exact
+        call fp_lfast                   ; lib/fp_lfast.tasm or lib/fp_lnofast.tasm: r0 1 (r17 the answer) or 0
+        jz   r0, fp_lg_acc
+        mov  r0, r17
+        ret
+
+; The accurate path. A = |N| in two limbs (r3, r7); r2 1 when N < 0. The work (fp_lw): T at 0, Q at 64, R at 128,
+; V at 192.
+fp_lg_acc:
+        mov  r16, r6
+        li   r2, 0
+        li   r0, 0
+        lt   r17, r6, r0
+        jz   r17, fp_la_a
+        neg  r16, r6
+        li   r2, 1
+fp_la_a:
+        ldc  r0, 0xFFFFFFFF
+        and  r3, r16, r0
+        li   r0, 32
+        shr  r7, r16, r0                ; under 2^23
+        ldd  r20, fp_lw
+        ldd  r21, fp_ltf
+        li   r22, 26
+        call fp_la_tf                   ; T = 1/27
+        li   r22, 25
+fp_la_h:                                ; Horner, k from 25 down to 0: T = 1/(k + 1) - r T
+        call fp_la_mul                  ; Q = (A T) >> 62
+        call fp_la_upd
+        addi r22, r22, -1
+        li   r0, 0
+        le   r16, r0, r22
+        jnz  r16, fp_la_h
+        call fp_la_mul                  ; Q = |log1p(r)| at 2^-190
+        ldc  r16, 0xFFFFFFFF
+        li   r17, 32
+        mov  r23, r4                    ; R = |E'| ln2, negated when E' < 0
+        li   r0, 0
+        lt   r25, r4, r0
+        jz   r25, fp_la_e
+        neg  r23, r4
+fp_la_e:
+        ldd  r22, fp_lln2
+        li   r19, 0
+        ld.64 r18, r22, 0
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 128
+        ld.64 r18, r22, 8
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 136
+        ld.64 r18, r22, 16
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 144
+        ld.64 r18, r22, 24
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 152
+        ld.64 r18, r22, 32
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 160
+        ld.64 r18, r22, 40
+        mul  r18, r18, r23
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 168
+        st.64 r20, r19, 176
+        li   r18, 0
+        st.64 r20, r18, 184
+        jz   r25, fp_la_r
+        li   r18, 128
+        call fp_la_neg
+fp_la_r:
+        jz   r2, fp_la_q                ; Q's sign is N's
+        li   r18, 64
+        call fp_la_neg
+fp_la_q:                                ; V = R + L_i + Q, mod 2^224
+        ldd  r22, fp_lf
+        li   r0, 56
+        mul  r23, r5, r0
+        li   r19, 0
+        ld.64 r18, r20, 128
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 64
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 192
+        addi r23, r23, 8
+        ld.64 r18, r20, 136
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 72
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 200
+        addi r23, r23, 8
+        ld.64 r18, r20, 144
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 80
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 208
+        addi r23, r23, 8
+        ld.64 r18, r20, 152
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 88
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 216
+        addi r23, r23, 8
+        ld.64 r18, r20, 160
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 96
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 224
+        addi r23, r23, 8
+        ld.64 r18, r20, 168
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 104
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 232
+        addi r23, r23, 8
+        ld.64 r18, r20, 176
+        ldx.64 r24, r22, r23
+        add  r18, r18, r24
+        ld.64 r24, r20, 112
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 240
+        li   r18, 0
+        st.64 r20, r18, 248              ; V[7] = 0: the rounding window reads it
+        ld.64 r18, r20, 240
+        li   r0, 31
+        shr  r26, r18, r0               ; the sign
+        jz   r26, fp_la_m
+        li   r18, 192
+        call fp_la_neg                  ; |V|
+fp_la_m:
+        li   r23, 240                   ; the top limb that is not 0 (V is never 0)
+fp_la_t:
+        ldx.64 r17, r20, r23
+        jnz  r17, fp_la_tb
+        addi r23, r23, -8
+        jmp  fp_la_t
+fp_la_tb:
+        call fp_lg_norm                    ; r18 its shift: its top bit is 63 - r18
+        addi r16, r23, -192
+        li   r0, 2
+        shl  r16, r16, r0
+        addi r16, r16, 63
+        sub  r24, r16, r18              ; t, V's top bit
+        addi r16, r24, -63              ; b = t - 63 (at least 74)
+        li   r0, 5
+        shr  r25, r16, r0               ; q
+        li   r0, 31
+        and  r27, r16, r0               ; o
+        li   r0, 3
+        shl  r25, r25, r0
+        addi r25, r25, 192              ; V[q]'s byte
+        ldx.64 r16, r20, r25
+        shr  r28, r16, r27
+        li   r0, 1
+        shl  r29, r0, r27
+        addi r29, r29, -1
+        and  r29, r16, r29              ; the sticky bits: V[q]'s below o
+        addi r0, r25, 8
+        ldx.64 r16, r20, r0
+        li   r0, 32
+        sub  r30, r0, r27
+        shl  r16, r16, r30
+        or   r28, r28, r16
+        addi r0, r25, 16
+        ldx.64 r16, r20, r0             ; 0 when o is 0 (t is then V[q + 1]'s top bit)
+        li   r0, 64
+        sub  r30, r0, r27
+        shl  r16, r16, r30
+        or   r28, r28, r16              ; W: V's bits t .. t - 63
+        li   r16, 192
+fp_la_s:                                ; and every limb below V[q]
+        ltu  r0, r16, r25
+        jz   r0, fp_la_sd
+        ldx.64 r0, r20, r16
+        or   r29, r29, r0
+        addi r16, r16, 8
+        jmp  fp_la_s
+fp_la_sd:
+        ldc  r0, 0x3FF
+        and  r0, r28, r0
+        or   r29, r29, r0               ; not 0 when a bit below the round bit is set
+        li   r0, 11
+        shr  r30, r28, r0               ; m, 53 bits
+        li   r0, 10
+        shr  r31, r28, r0
+        li   r0, 1
+        and  r31, r31, r0               ; the round bit
+        jz   r31, fp_la_o
+        and  r0, r30, r0
+        or   r0, r0, r29
+        jz   r0, fp_la_o                ; a tie stays even (a log other than log 1 never meets one)
+        addi r30, r30, 1
+        li   r0, 53
+        shr  r0, r30, r0
+        jz   r0, fp_la_o
+        li   r0, 1
+        shr  r30, r30, r0
+        addi r24, r24, 1
+fp_la_o:
+        addi r24, r24, 833              ; t - 190 + 1023
+        li   r0, 52
+        shl  r24, r24, r0
+        ldc  r0, 0xFFFFFFFFFFFFF
+        and  r30, r30, r0
+        or   r0, r24, r30
+        li   r16, 63
+        shl  r26, r26, r16
+        or   r0, r0, r26
+        ret
+
+fp_lg_neg:
+        ldc  r0, 0x8000000000000000
+        eq   r16, r1, r0
+        jnz  r16, fp_lg_ninf            ; -0
+        ldc  r0, 0x7FF8000000000000
+        ret
+fp_lg_ninf:
+        ldc  r0, 0xFFF0000000000000
+        ret
+fp_lg_top:
+        ldc  r0, 0xFFFFFFFFFFFFF
+        and  r16, r1, r0
+        jnz  r16, fp_lg_nan
+        mov  r0, r1
+        ret
+fp_lg_nan:
+        ldc  r0, 0x7FF8000000000000
+        ret
+fp_lg_one:
+        li   r0, 0
+        ret
+
+; fp_la_tf: T = 1/(r22 + 1) at 2^-190 (fp_ltf's entry). Changes r0, r16, r17.
+fp_la_tf:
+        li   r0, 48
+        mul  r16, r22, r0
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 0
+        addi r16, r16, 8
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 8
+        addi r16, r16, 8
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 16
+        addi r16, r16, 8
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 24
+        addi r16, r16, 8
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 32
+        addi r16, r16, 8
+        ldx.64 r17, r21, r16
+        st.64 r20, r17, 40
+        ret
+
+; fp_la_mul: Q = (A T) >> 62, A = r7 2^32 + r3, T six limbs; Q seven limbs, the top 0. The product in r24-r31.
+; Changes r0, r16-r19, r23-r31.
+fp_la_mul:
+        ldc  r16, 0xFFFFFFFF
+        li   r17, 32
+        li   r24, 0
+        li   r25, 0
+        li   r26, 0
+        li   r27, 0
+        li   r28, 0
+        li   r29, 0
+        li   r30, 0
+        li   r31, 0
+        ld.64 r23, r20, 0                ; T[0]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r24, r24, r19
+        shr  r19, r18, r17
+        add  r25, r25, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r25, r25, r19
+        shr  r19, r18, r17
+        add  r26, r26, r19
+        ld.64 r23, r20, 8                ; T[1]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r25, r25, r19
+        shr  r19, r18, r17
+        add  r26, r26, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r26, r26, r19
+        shr  r19, r18, r17
+        add  r27, r27, r19
+        ld.64 r23, r20, 16               ; T[2]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r26, r26, r19
+        shr  r19, r18, r17
+        add  r27, r27, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r27, r27, r19
+        shr  r19, r18, r17
+        add  r28, r28, r19
+        ld.64 r23, r20, 24               ; T[3]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r27, r27, r19
+        shr  r19, r18, r17
+        add  r28, r28, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r28, r28, r19
+        shr  r19, r18, r17
+        add  r29, r29, r19
+        ld.64 r23, r20, 32               ; T[4]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r28, r28, r19
+        shr  r19, r18, r17
+        add  r29, r29, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r29, r29, r19
+        shr  r19, r18, r17
+        add  r30, r30, r19
+        ld.64 r23, r20, 40               ; T[5]
+        mul  r18, r3, r23
+        and  r19, r18, r16
+        add  r29, r29, r19
+        shr  r19, r18, r17
+        add  r30, r30, r19
+        mul  r18, r7, r23
+        and  r19, r18, r16
+        add  r30, r30, r19
+        shr  r19, r18, r17
+        add  r31, r31, r19
+        shr  r19, r24, r17
+        add  r25, r25, r19
+        shr  r19, r25, r17
+        add  r26, r26, r19
+        and  r25, r25, r16
+        shr  r19, r26, r17
+        add  r27, r27, r19
+        and  r26, r26, r16
+        shr  r19, r27, r17
+        add  r28, r28, r19
+        and  r27, r27, r16
+        shr  r19, r28, r17
+        add  r29, r29, r19
+        and  r28, r28, r16
+        shr  r19, r29, r17
+        add  r30, r30, r19
+        and  r29, r29, r16
+        shr  r19, r30, r17
+        add  r31, r31, r19
+        and  r30, r30, r16
+        li   r18, 30
+        li   r0, 2
+        shr  r19, r25, r18
+        shl  r23, r26, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 64
+        shr  r19, r26, r18
+        shl  r23, r27, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 72
+        shr  r19, r27, r18
+        shl  r23, r28, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 80
+        shr  r19, r28, r18
+        shl  r23, r29, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 88
+        shr  r19, r29, r18
+        shl  r23, r30, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 96
+        shr  r19, r30, r18
+        shl  r23, r31, r0
+        or   r19, r19, r23
+        and  r19, r19, r16
+        st.64 r20, r19, 104
+        li   r19, 0
+        st.64 r20, r19, 112
+        ret
+
+; fp_la_upd: T = 1/(r22 + 1) - Q (N > 0) or + Q (N < 0), six limbs. Changes r0, r16-r19, r23, r24.
+fp_la_upd:
+        li   r0, 48
+        mul  r23, r22, r0
+        ldc  r16, 0xFFFFFFFF
+        li   r17, 32
+        li   r19, 0
+        jnz  r2, fp_la_ad
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 64
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 0
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 72
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 8
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 80
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 16
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 88
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 24
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 96
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 32
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 104
+        sub  r18, r18, r24
+        sub  r18, r18, r19
+        li   r0, 0
+        lt   r19, r18, r0
+        and  r18, r18, r16
+        st.64 r20, r18, 40
+        ret
+fp_la_ad:
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 64
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 0
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 72
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 8
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 80
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 16
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 88
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 24
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 96
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 32
+        addi r23, r23, 8
+        ldx.64 r18, r21, r23
+        ld.64 r24, r20, 104
+        add  r18, r18, r24
+        add  r18, r18, r19
+        shr  r19, r18, r17
+        and  r18, r18, r16
+        st.64 r20, r18, 40
+        ret
+
+; fp_la_neg: the seven limbs at fp_lw + r18 negated, mod 2^224; r16 0xFFFFFFFF, r17 32. Changes r18, r19, r23.
+fp_la_neg:
+        li   r19, 1
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        addi r18, r18, 8
+        ldx.64 r23, r20, r18
+        xor  r23, r23, r16
+        add  r23, r23, r19
+        shr  r19, r23, r17
+        and  r23, r23, r16
+        stx.64 r20, r23, r18
+        ret
+
+; fp_lg_norm: r17 (not 0) shifted left until its top bit is set, r18 by how much (lib/fp_round.tasm's fp_norm, kept
+; here so the log needs no other file). Changes r0, r17-r19.
+fp_lg_norm:
+        li   r18, 0
+        li   r0, 32
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_0
+        li   r0, 32
+        shl  r17, r17, r0
+        addi r18, r18, 32
+fp_ln_0:
+        li   r0, 48
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_1
+        li   r0, 16
+        shl  r17, r17, r0
+        addi r18, r18, 16
+fp_ln_1:
+        li   r0, 56
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_2
+        li   r0, 8
+        shl  r17, r17, r0
+        addi r18, r18, 8
+fp_ln_2:
+        li   r0, 60
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_3
+        li   r0, 4
+        shl  r17, r17, r0
+        addi r18, r18, 4
+fp_ln_3:
+        li   r0, 62
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_4
+        li   r0, 2
+        shl  r17, r17, r0
+        addi r18, r18, 2
+fp_ln_4:
+        li   r0, 63
+        shr  r19, r17, r0
+        jnz  r19, fp_ln_5
+        li   r0, 1
+        shl  r17, r17, r0
+        addi r18, r18, 1
+fp_ln_5:
+        ret

@@ -1,0 +1,12 @@
+; copy checks the source, then the destination: a freed (stale) source and a destination past its span
+; trap gen (10), the source's fault, not span. A negative offset reads unsigned, so it is past any span.
+.mem 4096
+        li   r1, 16
+        alloc.pool r2, r1
+        free r2                         ; r2 is stale now
+        alloc.arena r4, r1
+        li   r3, 0
+        li   r5, -1                     ; destination offset 2^64 - 1
+        li   r6, 4
+        copy r4, r2, r6                 ; pc 7
+        halt

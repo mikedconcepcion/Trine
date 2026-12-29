@@ -1,0 +1,8 @@
+trap 0 none
+pc 16
+steps 366
+r1 40
+r2 40
+r3 5740
+r4 7
+r6 280

@@ -1,0 +1,5 @@
+; `free` of the forged length-8 reference: free now checks the epoch
+; as every access does, so a zeroed header is refused there too.
+        ldc  r2, 34359738496       ; off 64, len 8, gen 0
+        free r2                    ; pc 1: trap epoch
+        halt

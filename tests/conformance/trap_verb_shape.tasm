@@ -1,0 +1,18 @@
+; quantity must equal the shape's MAC count. Dispatch will choose strategy
+; from `quantity`, so a descriptor whose quantity disagrees with its shape
+; would make that choice on a lie.
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 2
+    st.16 r2, r3, 0
+    li r3, 1
+    st.16 r2, r3, 2
+    li r3, 7
+    st.32 r2, r3, 4
+    li r3, 2
+    st.64 r2, r3, 32
+    st.64 r2, r3, 40
+    st.64 r2, r3, 48
+    vop r2
+    halt

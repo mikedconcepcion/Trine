@@ -1,0 +1,149 @@
+; The handlers begin as the 8-byte forms' do (khead: n in rC, ceil(n / 8) extra steps, a long one to the
+; interpreter); then n is checked (at most 16,383 elements, or 8,191 for vi2f.i32, whose destination is 8
+; bytes an element) and the references as copy's are, at 4n bytes (vi2f.i32's destination at 8n). Each loop is
+; one block of machine code (span32b.tasm), assembled once from tools/jitgen/span32.s, the bytes
+; src/jit_span32.h holds for the compiler in C: the AVX2 block where the machine has AVX2 (ST+48), the scalar
+; one where it has not. The blocks add the extra steps and cannot trap.
+
+k_s32r: mov  r1, r29                    ; vmin.i32, vmax.i32: rA = the reduction
+        ldd  r2, t_sp0
+        call khead
+        ldd  r1, t_s32n
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: the bytes   ; ctl:S32W
+        li   r2, 4
+        call ebn
+        call srcref
+        li   r16, 0x7F
+        eq   r17, r24, r16              ; the least (0x7F), or the greatest
+        ld.64 r18, r62, 48
+        ldd  r1, s3_max_sc
+        jz   r17, s3r_x
+        ldd  r1, s3_min_sc
+        jz   r18, s3r_e
+        ldd  r1, s3_min_avx
+        jmp  s3r_e
+s3r_x:  jz   r18, s3r_e
+        ldd  r1, s3_max_avx
+s3r_e:  call ebi
+        mov  r1, r27
+        jmp  st_a
+k_s32s: mov  r1, r29                    ; vsel.i32: the indices, or their count; rC = the count
+        ldd  r2, t_sp0
+        call khead
+        call vsel32
+        li   r1, 0x9249                 ; xchg rax, r10: the count
+        li   r2, 2
+        call ebn
+        mov  r1, r29
+        call st_a
+        ldc  r1, 0xD0894C               ; mov rax, r10: the destination
+        li   r2, 3
+        call ebn
+        jmp  kcchk
+k_s32f: mov  r1, r29                    ; vi2f.i32: n doubles into rA
+        ldd  r2, t_sp0
+        call khead
+        call vi2f
+        jmp  kcchk
+
+; vsel32 (emit_vsel32): the source at width 4n; rA 0 counts only; else the destination at 4n, apart from the source.
+; The block takes rax 0 or the destination, r8 and r11 the bounds, and gives r10 the count.
+vsel32: save r8, r11
+        ldd  r1, t_s32n
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: 4n, both widths
+        li   r2, 4
+        call ebn
+        call srcref
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x840FC08548           ; test rax, rax; jz: the count only
+        li   r2, 5
+        call ebn
+        mov  r10, r44
+        li   r1, 0
+        call e32
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref
+        ldc  r1, 0x73C83948110C8D49     ; lea rcx,[r9+rdx]; cmp rax, rcx; jae
+        li   r2, 8
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        ldd  r1, t_vs1                  ; lea rcx,[rax+rdx]; cmp r9, rcx: apart, or verb-alias
+        li   r2, 0x83
+        li   r3, 16
+        call ec
+        mov  r1, r11
+        call patch8
+        mov  r1, r10
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0x838B4C               ; r8 = lo
+        addi r2, r29, 1
+        call ld_to
+        ldc  r1, 0x9B8B4C               ; r11 = hi
+        addi r2, r29, 2
+        call ld_to
+        ld.64 r16, r62, 48
+        ldd  r1, s3_sel_sc
+        jz   r16, vs3_e
+        ldd  r1, s3_sel_avx
+vs3_e:  call ebi
+        ret
+
+; vi2f (emit_vi2f): the source at 4n, the destination at 8n, apart (4n of the one against 8n of the other)
+vi2f:   save r8, r11
+        ldd  r1, t_sp1                  ; cmp rdx, 8191
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: the source's 4n
+        li   r2, 4
+        call ebn
+        call srcref
+        ldc  r1, 0xE2D148               ; shl rdx, 1: the destination's 8n
+        li   r2, 3
+        call ebn
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref
+        ldc  r1, 0xEAD148               ; shr rdx, 1: 4n
+        li   r2, 3
+        call ebn
+        ldc  r1, 0x73C83948110C8D49     ; lea rcx,[r9+rdx]; cmp rax, rcx; jae
+        li   r2, 8
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        ldd  r1, t_s32z                 ; lea rcx,[rax+2rdx]; cmp r9, rcx: apart, or verb-alias
+        li   r2, 0x83
+        li   r3, 16
+        call ec
+        mov  r1, r11
+        call patch8
+        ld.64 r16, r62, 48
+        ldd  r1, s3_i2f_sc
+        jz   r16, vf3_e
+        ldd  r1, s3_i2f_avx
+vf3_e:  call ebi
+        ret
+
+.data t_s32n                    ; cmp rdx, 16383
+.byte 0x48, 0x81, 0xFA, 0xFF, 0x3F, 0x00, 0x00
+.data t_s32z                    ; lea rcx, [rax+2rdx]; cmp r9, rcx
+.byte 0x48, 0x8D, 0x0C, 0x50, 0x49, 0x39, 0xC9

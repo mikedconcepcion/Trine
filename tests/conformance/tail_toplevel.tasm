@@ -1,0 +1,11 @@
+; tail at the top level: frame 0's restore, then a jump. Legal,
+; and it never traps. `warm` allocates the save area first, so under --jit
+; the top-level save and the tail run native.
+        call warm
+        li   r1, 7
+        save r1, r1
+        li   r1, 9
+        tail next                ; r1 = 7 again
+next:   halt
+warm:   save r2, r2
+        ret

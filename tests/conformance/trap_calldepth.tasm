@@ -1,0 +1,5 @@
+; unbounded recursion terminates at the frame limit, deterministically
+.entry main
+main:
+    call main
+    halt

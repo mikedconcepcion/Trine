@@ -1,0 +1,48 @@
+; written values in the registers an instruction overwrites. Three references are used twice a pass and
+; take the cache slots; a3 is used once and is not cached, so its load overwrites rcx, rdx and r8-r11, where the
+; loop keeps its busiest written values (each worth more than a store and a load around that one instruction).
+; They are stored before the load, which runs under a view without them, and loaded after. a3 holds six words: on
+; the seventh pass its load traps span, and the trap block writes back only what is still held.
+.mem 4096
+.data a0
+        .i64 5, 3, 8, 1, 9, 2, 7, 4
+.data a1
+        .i64 11, 13, 17, 19, 23, 29, 31, 37
+.data a2
+        .i64 0, 0, 0, 0, 0, 0, 0, 0
+.data a3
+        .i64 100, -200, 300, -400, 500, -600
+        ldd  r20, a0
+        ldd  r21, a1
+        ldd  r22, a2
+        ldd  r23, a3
+        li   r1, 0               ; byte index
+        li   r3, 1
+        li   r4, 2
+        li   r5, 3
+        li   r6, 4
+        li   r7, 5
+        li   r8, 6
+loop:   ldx.64 r10, r20, r1
+        ldx.64 r11, r21, r1
+        add  r3, r3, r10
+        add  r4, r4, r11
+        xor  r5, r5, r3
+        sub  r6, r6, r4
+        add  r7, r7, r5
+        xor  r8, r8, r6
+        ldx.64 r12, r23, r1      ; a3: the only full check
+        add  r3, r3, r12
+        add  r4, r4, r3
+        add  r5, r5, r4
+        xor  r6, r6, r5
+        add  r7, r7, r6
+        sub  r8, r8, r7
+        stx.64 r22, r7, r1
+        ldx.64 r13, r20, r1
+        ldx.64 r14, r21, r1
+        mul  r13, r13, r14
+        add  r3, r3, r13
+        stx.64 r22, r8, r1
+        addi r1, r1, 8
+        jmp  loop

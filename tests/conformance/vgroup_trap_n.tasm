@@ -1,0 +1,24 @@
+;;needs float
+; n = 8,192 traps span (9) before anything else is looked at: the op here is 9 too.
+.mem 4096
+        jmp  go
+go:     ldd  r1, t
+        li   r2, 0
+        li   r3, 2
+        li   r4, 0
+        ldd  r5, k
+        li   r6, 0
+        ldd  r7, v
+        li   r8, 0
+        li   r9, 8192
+        li   r10, 9
+        li   r11, 0
+        li   r12, 5
+        vgroup.f64 r1, r5, r9          ; pc 13
+        halt
+.data k
+        .zero 16
+.data v
+        .zero 16
+.data t
+        .zero 40

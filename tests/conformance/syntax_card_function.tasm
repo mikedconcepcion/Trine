@@ -1,0 +1,17 @@
+; the card's function pattern (docs/SYNTAX.md, "A recursive function"),
+; pinned so the card cannot drift: fact(10) by the calling convention.
+        li   r1, 10            ; pc 0: the argument
+        call fact              ; pc 1
+        halt                   ; pc 2
+; fact(r1) -> r0, recursive. r8 is callee-saved, so save it before writing it.
+fact:   save r8, r8
+        mov  r8, r1            ; n survives the inner call in r8
+        li   r16, 2            ; r16+ are scratch
+        lt   r16, r1, r16
+        jnz  r16, base         ; n < 2
+        addi r1, r1, -1
+        call fact              ; r0 = (n-1)!
+        mul  r0, r0, r8
+        ret                    ; puts the caller's r8 back
+base:   li   r0, 1
+        ret

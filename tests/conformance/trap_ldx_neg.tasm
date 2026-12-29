@@ -1,0 +1,7 @@
+; a negative register offset reads as a huge unsigned one and fails k > len
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, -1
+    ldx.64 r4, r2, r3
+    halt

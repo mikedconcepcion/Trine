@@ -1,0 +1,5 @@
+trap 20 host
+code 42
+pc 1
+steps 2
+r1 7

@@ -1,0 +1,12 @@
+; 8 bytes left at the arena's top: one byte more needs 16 (its header and a word) and traps alloc
+; (12), writing nothing; a limit one word too generous would let it through.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 2000
+        alloc.arena r12, r1
+        li   r1, 2072
+        alloc.arena r13, r1
+        li   r1, 1
+        alloc.arena r14, r1
+        halt

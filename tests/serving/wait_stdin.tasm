@@ -1,0 +1,22 @@
+;;flags --grant stdin
+; WAIT (K 10) on standard input, whose producer sends one byte after a second.
+.data hs
+        .i64 0
+.data buf
+        .zero 8
+        ldd  r1, hs                ; pc 0: the list: standard input alone
+        li   r2, 1                 ; pc 1
+        li   r3, 200
+        host 10                    ; pc 3: WAIT -> 1, timed out
+        mov  r10, r0               ; pc 4
+        li   r3, -1                ; pc 5: no limit
+        host 10                    ; pc 6: WAIT -> 0
+        mov  r11, r0               ; pc 7
+        li   r1, 0                 ; pc 8: standard input
+        ldd  r2, buf               ; pc 9
+        li   r3, 8                 ; pc 10
+        host 1                     ; pc 11: READ -> 1
+        mov  r12, r0               ; pc 12
+        ld.8 r13, r2, 0            ; pc 13: 'x' = 120
+        li   r2, 0                 ; pc 14
+        halt                       ; pc 15

@@ -1,0 +1,20 @@
+;;flags --grant clock
+; CLOCK (K 5), granted. The values themselves vary, so the program
+; keeps only facts that cannot: monotonic time does not go back, wall time is
+; after November 2023, and an unknown clock is BAD_REQUEST (-3).
+        li   r1, 0                 ; pc 0: monotonic
+        host 5                     ; pc 1
+        mov  r20, r0               ; pc 2
+        host 5                     ; pc 3
+        le   r10, r20, r0          ; pc 4: t1 <= t2 -> 1
+        li   r1, 1                 ; pc 5: wall
+        host 5                     ; pc 6
+        ldc  r21, 1700000000000000000
+        lt   r11, r21, r0          ; pc 8: -> 1
+        li   r1, 2                 ; pc 9: no such clock
+        host 5                     ; pc 10: -3
+        mov  r12, r0               ; pc 11
+        li   r0, 0                 ; pc 12
+        li   r20, 0                ; pc 13
+        li   r21, 0                ; pc 14
+        halt                       ; pc 15

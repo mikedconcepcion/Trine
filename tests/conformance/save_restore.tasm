@@ -1,0 +1,20 @@
+; what `save` keeps, what it does not, and that a frame index
+; reused after a saving frame returned starts clean.
+        li   r1, 11
+        li   r2, 22
+        li   r3, 33
+        li   r4, 44
+        call f
+        call h                   ; same depth as f: must restore nothing
+        halt
+f:      save r2, r3              ; keep the caller's r2, r3
+        li   r1, 100             ; not saved: survives as 100
+        li   r2, 200
+        li   r3, 300
+        li   r4, 400             ; not saved
+        call g
+        ret                      ; r2 = 22, r3 = 33
+g:      li   r2, 7               ; g saved nothing, so its ret restores nothing
+        ret
+h:      li   r2, 5
+        ret

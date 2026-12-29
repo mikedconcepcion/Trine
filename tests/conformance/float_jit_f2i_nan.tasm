@@ -1,0 +1,18 @@
+;;needs float
+; f2i of a NaN, compiled: x = sqrt(x - 1.25) from 1.5 gives 1.5, 0.5, then the square root of
+; -0.75, a NaN, which f2i refuses on the third pass. Written by float_jit.gen.py.
+.mem 4096
+.entry main
+main:
+    ldc r1, 4609434218613702656
+    ldc r3, 4608308318706860032
+    li r2, 0
+    li r9, 10
+loop:
+    f2i r5, r1
+    fsub r6, r1, r3
+    fsqrt r1, r6
+    addi r2, r2, 1
+    lt r7, r2, r9
+    jnz r7, loop
+    halt

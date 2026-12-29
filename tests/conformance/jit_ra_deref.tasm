@@ -1,0 +1,28 @@
+; Every value the loop keeps in machine registers is still needed after the check (the index, two sums, a
+; hash), so the registers the allocator chose, which the full check must leave alone, hold live guest values
+; across it. (Written for part 4, which was rejected; it guards part 3.) v = 3, 7, 4, 8, 5, 8, 2, 8 (xs and ys
+; alternating): sum 45, sum of the running sums 193. 96 steps: tests/test_budget.c stops it at every step.
+.mem 4096
+.data xs
+        .i64 3, 1, 4, 1, 5, 9, 2, 6
+.data ys
+        .i64 2, 7, 1, 8, 2, 8, 1, 8
+        ldd  r20, xs
+        ldd  r21, ys
+        li   r1, 0               ; byte index
+        li   r2, 64
+        li   r3, 0               ; sum
+        li   r4, 0               ; sum of the running sums
+        li   r7, 0               ; h = (h xor v) + r4
+loop:   ldx.64 r12, r20, r1      ; through a reference written in this loop: the full check, every pass
+        add  r3, r3, r12
+        add  r4, r4, r3
+        xor  r7, r7, r12
+        add  r7, r7, r4
+        mov  r22, r20            ; swap the two references
+        mov  r20, r21
+        mov  r21, r22
+        addi r1, r1, 8
+        lt   r14, r1, r2
+        jnz  r14, loop
+        halt

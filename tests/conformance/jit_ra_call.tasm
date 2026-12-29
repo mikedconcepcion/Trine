@@ -1,0 +1,41 @@
+; calls and ret in loops whose values stay in machine registers. Each pass calls `bump`, which reads
+; and changes registers the loop holds, then `twice`, a nested call to it twice: before each call the loop's values
+; are written back, and its return point's door loads them again (the work between the calls makes
+; the values worth a register). `find` returns from inside its loop.
+.mem 4096
+        li   r1, 10              ; passes
+        li   r2, 0
+        li   r3, 1
+        li   r4, 0
+        li   r9, 0
+loop:   add  r2, r2, r3
+        mul  r10, r2, r2
+        add  r9, r9, r10
+        xor  r11, r11, r9
+        add  r11, r11, r2
+        sub  r12, r11, r9
+        add  r9, r9, r12
+        call bump
+        add  r9, r9, r4
+        add  r11, r11, r9
+        call twice
+        add  r9, r9, r2
+        addi r1, r1, -1
+        jnz  r1, loop
+        call find
+        halt
+bump:   addi r3, r3, 2           ; reads r2, changes r3 and r4
+        xor  r4, r4, r2
+        ret
+twice:  call bump
+        call bump
+        ret
+find:   li   r5, 0               ; the first k with k * k > r9 / 64, returned from inside the loop
+        li   r7, 64
+        div  r7, r9, r7
+fl:     mul  r6, r5, r5
+        gt   r8, r6, r7
+        jz   r8, fc
+        ret
+fc:     addi r5, r5, 1
+        jmp  fl

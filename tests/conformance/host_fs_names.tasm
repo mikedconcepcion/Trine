@@ -1,0 +1,87 @@
+;;flags --grant dir:tests/hostfs
+; Before, Windows answered IO (-6) for them and Linux looked for the file. Each table is names, a length byte
+; before each, and a 0 at the end; `scan` opens each and sets one bit a name when the answer is the one
+; wanted. r10: the 19 refused names, opened for reading: all BAD_REQUEST (-3), so 2^19 - 1 r11: the same,
+; opened as listings: the same r12: 11 names that stay allowed, opened for reading: all NOT_FOUND (-4), so
+; 2^11 - 1
+.data bad
+        .ascii "\x03a<b"
+        .ascii "\x03a>b"
+        .ascii "\x03a\x22b"
+        .ascii "\x03a|b"
+        .ascii "\x03a?b"
+        .ascii "\x03a*b"
+        .ascii "\x07sub/a*b"               ; in a later component
+        .ascii "\x05\xff.txt"              ; 0xFF is no UTF-8 byte
+        .ascii "\x01\x80"                  ; a continuation byte first
+        .ascii "\x02\xc0\xaf"              ; '/' in two bytes: overlong
+        .ascii "\x02\xc1\xbf"
+        .ascii "\x03\xe0\x80\xaf"          ; overlong, three bytes
+        .ascii "\x03\xed\xa0\x80"          ; U+D800, a surrogate
+        .ascii "\x04\xf0\x8f\xbf\xbf"      ; overlong, four bytes
+        .ascii "\x04\xf4\x90\x80\x80"      ; above U+10FFFF
+        .ascii "\x04\xf5\x80\x80\x80"
+        .ascii "\x02a\xc3"                 ; cut short at the end
+        .ascii "\x02\xe2\x82"
+        .ascii "\x03\xc3/a"                ; cut short by a '/'
+        .ascii "\x00"
+.data good
+        .ascii "\x09caf\xc3\xa9.txt"       ; two bytes
+        .ascii "\x07\xe2\x82\xac.txt"      ; three
+        .ascii "\x08\xf0\x9f\x98\x80.txt"  ; four
+        .ascii "\x02\xc2\x80"              ; U+0080, the lowest of two bytes
+        .ascii "\x03\xe0\xa0\x80"          ; U+0800, the lowest of three
+        .ascii "\x03\xed\x9f\xbf"          ; U+D7FF, the last before the surrogates
+        .ascii "\x03\xee\x80\x80"          ; U+E000, the first after them
+        .ascii "\x04\xf0\x90\x80\x80"      ; U+10000, the lowest of four
+        .ascii "\x04\xf4\x8f\xbf\xbf"      ; U+10FFFF, the last
+        .ascii "\x03a b"
+        .ascii "\x05a'b&c"
+        .ascii "\x00"
+.data buf
+        .zero 16
+        ldd  r20, bad
+        li   r4, 0                 ; for reading
+        li   r24, -3
+        call scan
+        mov  r10, r0
+        ldd  r20, bad
+        li   r4, 2                 ; as a listing
+        call scan
+        mov  r11, r0
+        ldd  r20, good
+        li   r4, 0
+        li   r24, -4
+        call scan
+        mov  r12, r0
+        li   r2, 0                 ; the references, out of the dump
+        li   r20, 0
+        li   r27, 0
+        halt
+
+; scan: r20 a table, r4 OPEN's mode, r24 the answer wanted -> r0 one bit a name, set where OPEN gave that answer
+scan:   li   r21, 0                ; where in the table
+        li   r22, 0                ; the name's number
+        li   r23, 0
+sc_n:   ldx.8 r25, r20, r21        ; its length
+        jz   r25, sc_e
+        addi r21, r21, 1
+        li   r26, 0
+        ldd  r27, buf
+sc_c:   ldx.8 r28, r20, r21        ; the name, copied to the start of an object
+        stx.8 r27, r28, r26
+        addi r21, r21, 1
+        addi r26, r26, 1
+        lt   r29, r26, r25
+        jnz  r29, sc_c
+        li   r1, 3                 ; the granted directory
+        mov  r2, r27
+        mov  r3, r25
+        host 7
+        eq   r29, r0, r24
+        shl  r29, r29, r22
+        or   r23, r23, r29
+        addi r22, r22, 1
+        jmp  sc_n
+sc_e:   mov  r0, r23
+        ret

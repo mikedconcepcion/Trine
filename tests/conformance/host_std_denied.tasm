@@ -1,0 +1,11 @@
+;;flags --host
+; the same WRITE with the standard host on but nothing granted:
+; nothing is ambient, so the answer is DENIED (-1), a value, and nothing prints.
+.data msg
+        .ascii "hi\n"
+        ldd  r2, msg               ; pc 0
+        li   r1, 1                 ; pc 1
+        li   r3, 3                 ; pc 2
+        host 2                     ; pc 3: DENIED -> r0 = -1
+        li   r2, 0                 ; pc 4
+        halt                       ; pc 5

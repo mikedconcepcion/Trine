@@ -1,0 +1,300 @@
+; ---- stage 7: the guards and the cached accesses (jit_mem.c: emit_guard_set, emit_guard, guard_or_bail,
+; emit_alias_guard, cache_ld/st/ldx/stx, emit_xbound_hoisted) -------------------------------------------------------
+; A guard checks a slot's reference once (its region, the span its widest access needs, the generation and the epoch)
+; and parks the payload's base in R12/R13/R14. A failing guard does not trap: it bails, leaving at the guard's pc with
+; nothing of what follows counted, and the interpreter runs it again, trapping where it should.
+
+; gset: r1 a slot, r2 the slots established here (a mask), r3 the hoisted stores reachable from here (NEED >> 4),
+; r4 the pc -> its guard, then an alias check against each established slot where either is stored through
+gset:   save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        shl  r16, r8, r38
+        addi r17, r16, 152
+        ldx.64 r1, r62, r17
+        addi r17, r16, 176
+        ldx.64 r2, r62, r17
+        mov  r3, r8
+        shr  r4, r10, r8
+        li   r16, 1
+        and  r4, r4, r16
+        mov  r5, r11
+        call guard
+        li   r12, 0
+gs_j:   li   r16, 3
+        lt   r16, r12, r16
+        jz   r16, gs_d
+        eq   r16, r12, r8
+        jnz  r16, gs_n
+        shr  r16, r9, r12
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, gs_n
+        ld.64 r18, r62, 136
+        shr  r16, r18, r8
+        and  r16, r16, r17
+        shr  r19, r18, r12
+        and  r19, r19, r17
+        or   r20, r16, r19
+        jz   r20, gs_n
+        mov  r3, r16
+        mov  r4, r19
+        shl  r16, r8, r38
+        addi r16, r16, 152
+        ldx.64 r1, r62, r16
+        shl  r16, r12, r38
+        addi r16, r16, 152
+        ldx.64 r2, r62, r16
+        mov  r5, r11
+        call alias
+gs_n:   addi r12, r12, 1
+        jmp  gs_j
+gs_d:   ret
+
+; guard: r1 the register, r2 the span, r3 the slot, r4 1 when a hoisted store may write through it, r5 the pc
+guard:  save r8, r12
+        mov  r8, r2
+        mov  r9, r3
+        mov  r10, r4
+        mov  r11, r5
+        call ld_af                      ; rax = the reference; r10d its offset, r8 its length
+        ldd  r1, t_g1
+        call ebi
+        ldd  r1, t_g2                   ; past the memory's limit: a lend, or a bail
+        call ebi
+        li   r1, 0x860F
+        li   r2, 2
+        call ebn
+        mov  r12, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_g3
+        call ebi
+        li   r1, 0x58                   ; lent_end, or lent_wend for one a store writes through
+        jz   r10, gd_w
+        li   r1, 0x68
+gd_w:   call e8
+        li   r1, 0x82
+        mov  r2, r11
+        call gob
+        ldc  r1, 0x6057034C             ; add r10, [rdi+96]
+        li   r2, 4
+        call ebn
+        mov  r1, r12
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0xF88149               ; cmp r8, span
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e32
+        li   r1, 0x83
+        mov  r2, r11
+        call gob
+        ldd  r1, t_g4                   ; the header: its generation
+        call ebi
+        li   r1, 0x84
+        mov  r2, r11
+        call gob
+        ldd  r1, t_g5                   ; its epoch
+        call ebi
+        li   r1, 0x84
+        mov  r2, r11
+        call gob
+        ldc  r1, 0xD1014D               ; add r9, r10; mov R12/13/14, r9
+        li   r2, 3
+        call ebn
+        addi r16, r9, 204
+        li   r17, 16
+        shl  r16, r16, r17
+        li   r17, 0x894D
+        or   r1, r16, r17
+        li   r2, 3
+        call ebn
+        ret
+
+; gob: r1 the condition to go on, r2 the pc -> a jump over a bail (twin.tasm)
+gob:    save r8, r9
+        mov  r8, r2
+        li   r16, 8
+        shl  r1, r1, r16
+        addi r1, r1, 15
+        li   r2, 2
+        call ebn
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        mov  r1, r8
+        call bail
+        mov  r1, r9
+        mov  r2, r44
+        call poke_rel
+        ret
+
+; alias: r1 X's register (just guarded), r2 Y's (established), r3 X stored through, r4 Y stored through, r5 the pc ->
+; a bail where a store through one could reach the other's header
+alias:  save r8, r11
+        mov  r8, r2
+        mov  r9, r3
+        mov  r10, r4
+        mov  r11, r5
+        call ld_af
+        ldd  r1, t_g1
+        call ebi
+        mov  r1, r8
+        call ld_af
+        ldd  r1, t_a2
+        call ebi
+        jz   r10, al_1
+        ldc  r1, 0xD3394D               ; X's header in Y's span: cmp r11, r10 ; ctl:ALIAS
+        ldd  r2, t_a0
+        mov  r3, r11
+        call aside
+al_1:   jz   r9, al_d
+        ldc  r1, 0xDA394D               ; Y's header in X's span: cmp r10, r11
+        ldd  r2, t_a1
+        mov  r3, r11
+        call aside
+al_d:   ret
+; aside: r1 the compare, r2 the leas, r3 the pc -> one side of an alias check
+aside:  save r8, r10
+        mov  r8, r2
+        mov  r10, r3
+        li   r2, 3
+        call ebn
+        li   r1, 0x830F
+        li   r2, 2
+        call ebn
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        mov  r1, r8
+        call ebi
+        ldc  r1, 0xC83948               ; cmp rax, rcx
+        li   r2, 3
+        call ebn
+        li   r1, 0x83
+        mov  r2, r10
+        call gob
+        mov  r1, r9
+        mov  r2, r44
+        call poke_rel
+        ret
+
+; ---- the cached accesses -------------------------------------------------------------------------------------------
+
+; slot1: r1 a register -> r0 its slot + 1, or 0
+slot1:  addi r16, r1, 256
+        ldx.8 r0, r62, r16
+        ret
+; cmem: r1 the opcode (49 8B a load, 49 89 a store), r2 the slot, r3 the displacement -> [R12/13/14 + disp32] with rax
+cmem:   save r8, r9
+        mov  r8, r2
+        mov  r9, r3
+        li   r2, 2
+        call ebn
+        jnz  r8, cm_1
+        li   r1, 0x2484
+        li   r2, 2
+        call ebn
+        jmp  cm_d
+cm_1:   addi r1, r8, 0x84
+        call e8
+cm_d:   mov  r1, r9
+        call e32
+        ret
+; cxop: r1 0 a load, 1 a store, r2 the width, r3 the slot -> [R12/13/14 + rdx] with rax, at the width
+cxop:   save r8, r9
+        mov  r9, r3
+        li   r8, 2
+        jnz  r1, cx_s
+        ldc  r1, 0x8B49
+        li   r16, 8
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        ldc  r1, 0x6349
+        li   r16, 4
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        li   r8, 3
+        ldc  r1, 0xBF0F49
+        li   r16, 2
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        ldc  r1, 0xBE0F49
+        jmp  cx_e
+cx_s:   ldc  r1, 0x8949
+        li   r16, 8
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        ldc  r1, 0x8941
+        li   r16, 4
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        ldc  r1, 0x8841
+        li   r16, 1
+        eq   r16, r2, r16
+        jnz  r16, cx_e
+        li   r8, 3
+        ldc  r1, 0x894166
+cx_e:   mov  r2, r8
+        call ebn
+        ldc  r1, 0x1404
+        li   r2, 2
+        jz   r9, cx_x
+        ldc  r1, 0x1604
+        li   r16, 2
+        eq   r16, r9, r16
+        jnz  r16, cx_x
+        ldc  r1, 0x1544
+        li   r2, 3
+cx_x:   call ebn
+        ret
+; xbh: r1 the reference's register -> emit_xbound_hoisted at this word (index rC, width r30): rdx the index, checked
+; against the length alone
+xbh:    save r8, r8
+        mov  r8, r1
+        ldc  r1, 0x938B48
+        mov  r2, r29
+        call ld_to
+        mov  r1, r8
+        call ld_a
+        ldd  r1, t_xh1
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0xF88348D02948         ; sub rax, rdx; cmp rax, width
+        li   r16, 48
+        shl  r17, r30, r16
+        or   r1, r1, r17
+        li   r2, 7
+        call ebn
+        li   r1, 0x83
+        li   r2, 9
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ret
+
+.data t_g1                      ; mov r10d, eax; mov r8, rax; shr r8, 32; movzx r8d, r8w
+.byte 0x41, 0x89, 0xC2, 0x49, 0x89, 0xC0, 0x49, 0xC1, 0xE8, 0x20, 0x45, 0x0F, 0xB7, 0xC0
+.data t_g2                      ; lea r9d,[r10-8]; add r9, r8; cmp r9,[rdi+8]
+.byte 0x45, 0x8D, 0x4A, 0xF8, 0x4D, 0x01, 0xC1, 0x4C, 0x3B, 0x4F, 0x08
+.data t_g3                      ; lea r9d,[r10+0x7FFFFFF8]; add r9, r8; cmp r9,[rdi+...]
+.byte 0x45, 0x8D, 0x8A, 0xF8, 0xFF, 0xFF, 0x7F, 0x4D, 0x01, 0xC1, 0x4C, 0x3B, 0x4F
+.data t_g4                      ; mov r9,[rdi]; mov r8,[r9+r10-8]; movzx ecx, r8w; mov rdx, rax; shr rdx, 48; cmp ecx, edx
+.byte 0x4C, 0x8B, 0x4F, 0x00, 0x4F, 0x8B, 0x44, 0x11, 0xF8, 0x41, 0x0F, 0xB7, 0xC8, 0x48, 0x89, 0xC2, 0x48, 0xC1
+.byte 0xEA, 0x30, 0x39, 0xD1
+.data t_g5                      ; the epoch: rcx = header >> 16 (16 bits), rdx = its arena bit; cmp ecx,[rdi+rdx*4+16]
+.byte 0x4C, 0x89, 0xC1, 0x48, 0xC1, 0xE9, 0x10, 0x0F, 0xB7, 0xC9, 0x4C, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x30, 0x83
+.byte 0xE2, 0x01, 0x3B, 0x4C, 0x97, 0x10
+.data t_a2                      ; mov r11d, eax; mov rdx, rax; shr rdx, 32; movzx edx, dx
+.byte 0x41, 0x89, 0xC3, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x20, 0x0F, 0xB7, 0xD2
+.data t_a0                      ; lea rcx,[r11+rdx]; lea rax,[r10-8]
+.byte 0x49, 0x8D, 0x0C, 0x13, 0x49, 0x8D, 0x42, 0xF8
+.data t_a1                      ; lea rcx,[r10+r8]; lea rax,[r11-8]
+.byte 0x4B, 0x8D, 0x0C, 0x02, 0x49, 0x8D, 0x43, 0xF8
+.data t_xh1                     ; shr rax, 32; movzx eax, ax; cmp rdx, rax
+.byte 0x48, 0xC1, 0xE8, 0x20, 0x0F, 0xB7, 0xC0, 0x48, 0x39, 0xC2

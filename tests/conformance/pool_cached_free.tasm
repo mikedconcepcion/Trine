@@ -1,0 +1,29 @@
+; a pool reference read and written through in an inner loop (cached at the outer loop's way in),
+; freed in the outer loop's 7th turn: the next read traps gen (10) at the use, pc and steps exact.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 64
+        alloc.pool r2, r1
+        li   r3, 10
+        li   r4, 0
+        li   r6, 3
+outer:
+        li   r8, 4
+inner:
+        ld.64 r5, r2, 0
+        add  r4, r4, r5
+        addi r4, r4, 1
+        st.64 r2, r4, 0
+        st.64 r2, r8, 8
+        ld.64 r7, r2, 8
+        add  r4, r4, r7
+        addi r8, r8, -1
+        jnz  r8, inner
+        addi r3, r3, -1
+        sub  r7, r3, r6
+        jnz  r7, skip
+        free r2
+skip:
+        jnz  r3, outer
+        halt

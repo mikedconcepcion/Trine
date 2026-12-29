@@ -1,0 +1,16 @@
+; an allocation rewrites the memory under a cached header. A plausible header is written inside an arena
+; object; after reset that memory is free, and a forged reference names it. The first load passes and r4's
+; base is cached. alloc.arena then takes the memory and zeroes it, the fake header too. Interpreted, it traps
+; gen.
+.mem 65536
+li r1, 64
+alloc.arena r2, r1          ; header 0, payload 8..72
+ldc r9, 34359803905         ; a header: generation 1, epoch 1, size 8, the pool's
+st.64 r2, r9, 40            ; at address 48
+reset
+ldc r4, 281509336449080     ; offset 56, length 8, generation 1
+ld.64 r10, r4, 0            ; passes
+li r1, 100
+alloc.arena r5, r1          ; zeroes the dirty bytes, the fake header too
+ld.64 r11, r4, 0            ; its generation is now 0: trap gen
+halt

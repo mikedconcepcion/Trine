@@ -1,0 +1,209 @@
+; ---- arrays and the output (main.tasm says the registers) -------------------------------------------------------
+; Trine's largest object is 65,534 bytes, so an array is a directory of 32 KiB chunks, as src/asm keeps its own and
+; as the host lays out the lend. Element i of an array of k-byte elements is at byte k i: chunk (k i) >> 15, offset
+; (k i) & 32767; a chunk holds a whole number of elements, so none straddles two.
+
+; cnew: r1 bytes -> r0 a directory with every chunk made (zeroed); at least one
+cnew:   save r8, r10
+        add  r8, r1, r37
+        shr  r8, r8, r36
+        jnz  r8, cn_1
+        li   r8, 1
+cn_1:   shl  r16, r8, r38
+        alloc.arena r9, r16
+        li   r10, 0
+cn_l:   lt   r16, r10, r8
+        jz   r16, cn_d
+        li   r16, 32768
+        alloc.arena r17, r16
+        shl  r16, r10, r38
+        stx.64 r9, r17, r16
+        addi r10, r10, 1
+        jmp  cn_l
+cn_d:   mov  r0, r9
+        ret
+
+; cdir: r1 bytes -> r0 a directory with no chunk made yet (efix_add makes them as they fill)
+cdir:   add  r16, r1, r37
+        shr  r16, r16, r36
+        jnz  r16, cd_1
+        li   r16, 1
+cd_1:   shl  r16, r16, r38
+        alloc.arena r0, r16
+        ret
+
+; get8: r1 a directory, r2 an index -> r0 the byte (0-255).  put8: ... r3 the value
+get8:   shr  r16, r2, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r2, r37
+        ldx.8 r0, r17, r16
+        and  r0, r0, r39
+        ret
+put8:   shr  r16, r2, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r2, r37
+        stx.8 r17, r3, r16
+        ret
+
+; get32: r1 a directory, r2 an index -> r0 the word, zero-extended. gets32: sign-extended (an instruction word:
+; then sar 14 is its 18-bit field, and sar 20 its 12-bit one). put32: ... r3 the value
+get32:  li   r16, 2
+        shl  r18, r2, r16
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r18, r37
+        ldx.32 r0, r17, r16
+        and  r0, r0, r35
+        ret
+gets32: li   r16, 2
+        shl  r18, r2, r16
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r18, r37
+        ldx.32 r0, r17, r16
+        ret
+put32:  li   r16, 2
+        shl  r18, r2, r16
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r18, r37
+        stx.32 r17, r3, r16
+        ret
+
+; get64: r1 a directory, r2 an index -> r0 the 8 bytes
+get64:  shl  r18, r2, r38
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r18, r37
+        ldx.64 r0, r17, r16
+        ret
+
+; ---- the output: N bytes written so far, at most the capacity --------------------------------------------------
+
+; e8: r1 a byte -> written at N, N + 1. OUT and the capacity are read from IN again and the byte is written.
+; The function may change r16 and r17 and nothing else.
+e8:     leu  r16, r45, r44
+        jnz  r16, e8_full
+        shr  r16, r44, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r43, r16
+        and  r16, r44, r37
+        stx.8 r17, r1, r16
+        addi r44, r44, 1
+        ret
+e8_full: ld.64 r16, r40, 104
+        jz   r16, e8_trap
+        addi r16, r16, -1
+        callx r16
+        ld.64 r43, r40, 80
+        ld.64 r45, r40, 40
+        jmp  e8
+e8_trap: trap 1
+
+; e32: r1 -> its 4 bytes, little-endian. It runs on into ebn.
+e32:    li   r2, 4
+; ebn: r1 a value, r2 a count (1-8) -> its low r2 bytes, little-endian
+ebn:    save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+eb_l:   jz   r9, eb_d
+        mov  r1, r8
+        call e8
+        li   r16, 8
+        shr  r8, r8, r16
+        addi r9, r9, -1
+        jmp  eb_l
+eb_d:   ret
+
+; ebi: r1 a data item -> all its bytes (a template). It runs on into ebs.
+ebi:    rlen r2, r1
+; ebs: r1 a reference, r2 a count -> its first r2 bytes
+ebs:    save r8, r10
+        mov  r8, r1
+        mov  r9, r2
+        li   r10, 0
+es_l:   lt   r16, r10, r9
+        jz   r16, es_d
+        ldx.8 r1, r8, r10
+        and  r1, r1, r39
+        call e8
+        addi r10, r10, 1
+        jmp  es_l
+es_d:   ret
+
+; poke_rel: r1 the place of a rel32 already written, r2 where it goes -> r2 - (r1 + 4) written there (jit_emit.c's
+; patches; 4 bytes, which may cross a chunk)
+poke_rel: save r8, r10
+        mov  r8, r1
+        sub  r9, r2, r1
+        addi r9, r9, -4
+        li   r10, 4
+pk_l:   jz   r10, pk_d
+        shr  r16, r8, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r43, r16
+        and  r16, r8, r37
+        stx.8 r17, r9, r16
+        li   r16, 8
+        shr  r9, r9, r16
+        addi r8, r8, 1
+        addi r10, r10, -1
+        jmp  pk_l
+pk_d:   ret
+
+; the region's lists. efix_add: r1 a place.  bfix_add: r1 a place, r2 a target pc.  cold_add: r1 a place, r2 a pc.
+efix_add: li  r16, 2
+        shl  r18, r51, r16
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r50, r16
+        jnz  r17, ef_p
+        li   r19, 32768
+        alloc.arena r17, r19
+        stx.64 r50, r17, r16
+ef_p:   and  r16, r18, r37
+        stx.32 r17, r1, r16
+        addi r51, r51, 1
+        ret
+bfix_add: save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        add  r2, r53, r53
+        mov  r1, r52
+        mov  r3, r8
+        call put32
+        add  r2, r53, r53
+        addi r2, r2, 1
+        mov  r1, r52
+        mov  r3, r9
+        call put32
+        addi r53, r53, 1
+        ret
+cold_add: save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        li   r16, 2                     ; four words each: the place, the pc, the loop + 1 (stage 11)
+        shl  r2, r55, r16
+        mov  r1, r54
+        mov  r3, r8
+        call put32
+        li   r16, 2
+        shl  r2, r55, r16
+        addi r2, r2, 1
+        mov  r1, r54
+        mov  r3, r9
+        call put32
+        li   r16, 2
+        shl  r2, r55, r16
+        addi r2, r2, 2
+        mov  r1, r54
+        ld.64 r3, r62, 2168
+        call put32
+        addi r55, r55, 1
+        ret

@@ -1,0 +1,4 @@
+trap 1 user
+code 42
+pc 0
+steps 1

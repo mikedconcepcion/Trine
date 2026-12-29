@@ -1,0 +1,9 @@
+;;flags --replies 5,6
+; two requests; the recorded host puts each reply in r0 and
+; resumes at the next instruction.
+        li   r1, 10                ; pc 0
+        host 1                     ; pc 1: r0 = 5
+        add  r2, r1, r0            ; pc 2: r2 = 15
+        host 2                     ; pc 3: r0 = 6
+        add  r2, r2, r0            ; pc 4: r2 = 21
+        halt                       ; pc 5: 6 steps in all

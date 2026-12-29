@@ -1,0 +1,9 @@
+; stx.8 at index -1. Without the two-compare bound, k + 1 wraps to
+; 0, the deref passes, and the byte lands on the object's own header.
+.mem 4096
+    li   r1, 16
+    alloc.arena r2, r1
+    li   r3, -1
+    li   r4, 255
+    stx.8 r2, r4, r3
+    halt

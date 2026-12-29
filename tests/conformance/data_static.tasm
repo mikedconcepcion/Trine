@@ -1,0 +1,16 @@
+; a data item is placed before the first instruction (a pool
+; object at the top of memory, so its reference is fixed by the layout),
+; survives `reset`, can be written, and is never freed.
+.mem 4096
+.data tbl
+        .i64 11, 22
+        ldd  r1, tbl               ; off 4080, 16 bytes, gen 1
+        li   r2, 8
+        alloc.arena r3, r2
+        reset                      ; the arena dies; the data item does not
+        ldx.64 r4, r1, r2          ; 22
+        li   r5, 33
+        li   r6, 0
+        stx.64 r1, r5, r6          ; mutable: tbl[0] = 33
+        ldx.64 r7, r1, r6          ; 33
+        free r1                    ; pc 9: trap free

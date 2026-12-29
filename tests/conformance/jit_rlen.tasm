@@ -1,0 +1,28 @@
+; rlen compiled, inside a register-allocated loop (innermost, no call): the lengths of three references
+; (0, 8 and 4,000) and of a number, whose bits 32-47 rlen reads as it reads a reference's. Each pass adds
+; 0 + 8 + 4,000 + 0x1234 (4,660); three passes: 26,004. The generations are 1, 1, 1 and 0x7777: an rlen that read
+; them would not.
+; Steps: 10 before the loop, 3 passes of 11, the halt: 44.
+.mem 8192
+        li   r1, 8
+        alloc.arena r3, r1       ; pc 1: length 8, offset 8
+        li   r1, 4000
+        alloc.arena r4, r1       ; pc 3: length 4,000, offset 24
+        li   r1, 0
+        slice r2, r3, r1         ; pc 5: length 0
+        ldc  r5, 8608369228740336316
+        li   r6, 0               ; acc
+        li   r7, 0               ; i
+        li   r8, 3               ; n
+loop:   rlen r9, r2              ; pc 10
+        add  r6, r6, r9
+        rlen r9, r3
+        add  r6, r6, r9
+        rlen r9, r4
+        add  r6, r6, r9
+        rlen r9, r5
+        add  r6, r6, r9
+        addi r7, r7, 1
+        lt   r10, r7, r8
+        jnz  r10, loop           ; pc 20
+        halt                     ; pc 21

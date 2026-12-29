@@ -1,0 +1,11 @@
+; shift amounts are masked to 6 bits; sar is arithmetic, shr is logical
+    li  r1, 1
+    li  r2, 64
+    shl r3, r1, r2
+    li  r4, 65
+    shl r5, r1, r4
+    li  r6, -8
+    li  r7, 1
+    sar r8, r6, r7
+    shr r9, r6, r7
+    halt

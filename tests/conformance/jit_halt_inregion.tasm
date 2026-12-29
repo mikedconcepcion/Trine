@@ -1,0 +1,12 @@
+; `halt` inside a compiled region, reached from a loop on its 9th pass, after one more instruction
+; in its block: pc 6, and 2 + 8 * 5 + 5 = 47 steps.
+.mem 4096
+        li   r1, 0
+        li   r2, 9
+loop:   addi r1, r1, 1
+        lt   r3, r1, r2
+        jnz  r3, more
+        li   r6, 77              ; in the halt's block
+        halt                     ; pc 6
+more:   add  r4, r4, r1
+        jmp  loop

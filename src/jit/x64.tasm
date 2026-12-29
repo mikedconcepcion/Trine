@@ -1,0 +1,547 @@
+; ---- x86-64 templates: jit_x64.h's and jit_exit.c's, a function each, the same bytes --------------------------
+; The register file is rbx's: guest register r at [rbx + 8 r]. A template with a 32-bit displacement 8 r < 512
+; writes its prefix and the displacement as one value: the displacement's upper bytes are 0.
+
+; Stage 11: inside an allocated loop each of these takes the guest register from its machine register
+; when it has one (ra.tasm); ld_af always reads the file, as the guards' loads do in the C.
+; ld_a: r1 a guest register -> mov rax, [rbx + 8 r]       (48 8B 83 disp32)
+ld_a:   ld.64 r16, r62, 2176
+        jnz  r16, xla_m
+ld_af:  li   r16, 27
+        shl  r16, r1, r16
+        ldc  r1, 0x838B48
+        or   r1, r1, r16
+        li   r2, 7
+        jmp  ebn                        ; ebn returns for it
+xla_m:  mov  r2, r1
+        li   r1, 0
+        jmp  ldr
+; st_a: r1 a guest register -> mov [rbx + 8 r], rax       (48 89 83 disp32)
+st_a:   ld.64 r16, r62, 2176
+        jnz  r16, xsa_m
+        li   r16, 27
+        shl  r16, r1, r16
+        ldc  r1, 0x838948
+        or   r1, r1, r16
+        li   r2, 7
+        jmp  ebn
+xsa_m:  mov  r2, r1
+        li   r1, 0
+        jmp  str
+; ld_c: r1 a guest register -> mov rcx, [rbx + 8 r]       (48 8B 8B disp32)
+ld_c:   ld.64 r16, r62, 2176
+        jnz  r16, xlc_m
+        li   r16, 27
+        shl  r16, r1, r16
+        ldc  r1, 0x8B8B48
+        or   r1, r1, r16
+        li   r2, 7
+        jmp  ebn
+xlc_m:  mov  r2, r1
+        li   r1, 1
+        jmp  ldr
+; alu_a: r1 the opcode (add 03, sub 2B, and 23, or 0B, xor 33, cmp 3B), r2 a guest register -> <op> rax, [rbx
+; + 8 r] (<op> rax, m.
+alu_a:  ld.64 r16, r62, 2176
+        jnz  r16, xal_m
+xal_f:  li   r16, 27
+        shl  r16, r2, r16
+        li   r17, 8
+        shl  r17, r1, r17
+        or   r16, r16, r17
+        ldc  r1, 0x830048
+        or   r1, r1, r16
+        li   r2, 7
+        jmp  ebn
+xal_m:  mov  r3, r1
+        mov  r1, r2
+        call ram
+        mov  r1, r3
+        jz   r0, xal_f
+        addi r0, r0, -1
+        call xrex
+        li   r17, 8
+        shl  r18, r3, r17
+        or   r16, r16, r18
+        li   r17, 16
+        shl  r18, r19, r17
+        or   r1, r16, r18
+        li   r2, 3
+        jmp  ebn
+; imul_a: r1 a guest register -> imul rax, [rbx + 8 r]    (48 0F AF 83 disp32)
+imul_a: ld.64 r16, r62, 2176
+        jnz  r16, xim_m
+xim_f:  li   r16, 35
+        shl  r16, r1, r16
+        ldc  r1, 0x83AF0F48
+        or   r1, r1, r16
+        li   r2, 8
+        jmp  ebn
+xim_m:  mov  r3, r1
+        call ram
+        mov  r1, r3
+        jz   r0, xim_f
+        addi r0, r0, -1
+        call xrex
+        li   r17, 0xAF0F
+        li   r18, 8
+        shl  r17, r17, r18
+        or   r16, r16, r17
+        li   r17, 24
+        shl  r18, r19, r17
+        or   r1, r16, r18
+        li   r2, 4
+        jmp  ebn
+xrex:   li   r16, 0x48
+        li   r17, 8
+        lt   r17, r0, r17
+        jnz  r17, xr_1
+        li   r16, 0x49
+xr_1:   li   r17, 7
+        and  r19, r0, r17
+        addi r19, r19, 0xC0
+        ret
+; movabs_a: r1 a value -> movabs rax, imm64               (48 B8 imm64)
+movabs_a: save r8, r8
+        mov  r8, r1
+        li   r1, 0xB848
+        li   r2, 2
+        call ebn
+        mov  r1, r8
+        li   r2, 8
+        call ebn
+        ret
+
+li_a:   li   r16, 32
+        shr  r17, r1, r16
+        jnz  r17, la_n
+        li   r16, 8
+        shl  r1, r1, r16
+        li   r16, 0xB8                  ; ctl:LIFORM
+        or   r1, r1, r16
+        li   r2, 5
+        jmp  ebn                        ; ebn returns for it
+la_n:   li   r16, 31
+        sar  r17, r1, r16
+        addi r17, r17, 1                ; 0 for -2^31 to -1 only
+        jnz  r17, movabs_a
+        save r8, r8
+        mov  r8, r1
+        ldc  r1, 0xC0C748               ; ctl:LINEG
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e32
+        ret
+
+add_steps: jz r1, as_d
+        save r8, r8
+        mov  r8, r1
+        li   r16, 128
+        ltu  r16, r1, r16
+        jnz  r16, as_s
+        ldc  r1, 0xC78149
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e32
+as_d:   ret
+as_s:   ldc  r1, 0xC78349
+        li   r2, 3
+        call ebn
+        mov  r1, r8                     ; ctl:STEPS
+        call e8
+        ret
+
+; exit_to: r1 a pc -> mov eax, pc; jmp the epilogue (B8 pc32, E9 rel32: an EFIX)
+exit_to: save r8, r8
+        mov  r8, r1
+        li   r1, 0xB8
+        call e8
+        mov  r1, r8
+        call e32
+        li   r1, 0xE9
+        call e8
+        mov  r1, r44
+        call efix_add
+        li   r1, 0
+        call e32
+        ret
+
+; budget_check: r1 len, r2 pc -> cmp r15, -len; jg its exit (49 81 FF imm32, 0F 8F rel32: a COLD at pc)
+budget_check: save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        ldc  r1, 0xFF8149
+        li   r2, 3
+        call ebn
+        li   r16, 0
+        sub  r1, r16, r8
+        call e32
+        li   r1, 0x8F0F
+        li   r2, 2
+        call ebn
+        mov  r1, r44
+        mov  r2, r9
+        call cold_add
+        li   r1, 0
+        call e32
+        ret
+
+; stop_at: r1 steps, r2 the code, r3 has K, r4 K, r5 the pc, r6 1 to write the loop being emitted back (jit_exit.c)
+stop_at: save r8, r12
+        mov  r8, r2
+        mov  r9, r3
+        mov  r10, r4
+        mov  r11, r5
+        mov  r12, r6
+        call add_steps
+        jz   r12, sa_nf
+        call racur
+sa_nf:
+        ldc  r1, 0x1847C7               ; mov dword [rdi+24], code
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e32
+        jz   r9, sa_x
+        ldc  r1, 0x1C47C7               ; mov dword [rdi+28], K
+        li   r2, 3
+        call ebn
+        mov  r1, r10
+        call e32
+sa_x:   mov  r1, r11
+        call exit_to
+        ret
+
+; ---- stage 2 ----
+
+; emit_chain: eax holds a guest pc; if it has an entry, jump into its stub past the prologue, else leave through the
+; epilogue (jit_exit.c). The jz to the epilogue is an EFIX.
+emit_chain: ldd r1, t_chain1
+        call ebi
+        mov  r1, r44
+        call efix_add
+        li   r1, 0
+        call e32
+        ldd  r1, t_chain2
+        call ebi
+        ld.64 r1, r62, 24               ; ctl:CHAIN
+        call e8
+        li   r1, 0xE0FF
+        li   r2, 2
+        jmp  ebn
+; branch_out: r1 a pc -> mov eax, pc; the chain (a branch that leaves its region)
+branch_out: save r8, r8
+        mov  r8, r1
+        li   r1, 0xB8
+        call e8
+        mov  r1, r8
+        call e32
+        call emit_chain
+        ret
+
+; check_or_trap: r1 the condition to go on (x86's jcc byte), r2 the trap's code, r3 the pc, r4 the steps -> 0F, the
+; inverse condition, a rel32 to the trap block emitted after the region (a TC)
+check_or_trap: save r8, r11
+        mov  r8, r2
+        mov  r9, r3
+        mov  r10, r4
+        li   r16, 1
+        xor  r16, r1, r16
+        li   r17, 8
+        shl  r16, r16, r17
+        addi r1, r16, 15
+        li   r2, 2
+        call ebn
+        ld.64 r11, r62, 16
+        li   r16, 2
+        shl  r11, r11, r16
+        ld.64 r1, r62, 8
+        mov  r2, r11
+        mov  r3, r44
+        call put32
+        ld.64 r1, r62, 8
+        addi r2, r11, 1
+        mov  r3, r9
+        call put32
+        ld.64 r1, r62, 8
+        addi r2, r11, 2
+        mov  r3, r10
+        call put32
+        ld.64 r1, r62, 8
+        addi r2, r11, 3
+        ld.64 r16, r62, 2168            ; stage 11: its loop, in bits 16 up
+        li   r17, 16
+        shl  r16, r16, r17
+        or   r3, r8, r16
+        call put32
+        ld.64 r16, r62, 16
+        addi r16, r16, 1
+        st.64 r62, r16, 16
+        li   r1, 0
+        call e32
+        ret
+
+; trap_exits: each TC's block, in order: its jump aimed here, then its trap block.
+trap_exits: save r8, r15
+        li   r8, 0
+        ld.64 r12, r62, 16
+te_l:   lt   r16, r8, r12
+        jz   r16, te_d
+        li   r16, 2
+        shl  r9, r8, r16
+        ld.64 r1, r62, 8
+        mov  r2, r9
+        call get32
+        mov  r13, r0                    ; the check's rel32
+        mov  r1, r13
+        mov  r2, r44
+        call poke_rel
+        ld.64 r1, r62, 8
+        addi r2, r9, 1
+        call get32
+        mov  r10, r0                    ; pc
+        ld.64 r1, r62, 8
+        addi r2, r9, 2
+        call get32
+        mov  r14, r0                    ; steps
+        ld.64 r1, r62, 8
+        addi r2, r9, 3
+        call get32
+        li   r16, 8
+        shr  r15, r0, r16               ; lent: 1 read, 2 write
+        and  r15, r15, r39
+        and  r11, r0, r39               ; the code
+        jnz  r15, te_lent
+        call tera
+        mov  r1, r14
+        mov  r2, r11
+        mov  r3, r10
+        call trap_block
+        addi r8, r8, 1
+        jmp  te_l
+te_lent: ldd r1, t_lent
+        li   r16, 4
+        and  r16, r15, r16
+        jz   r16, te_l1
+        ldd  r1, t_lentc                ; ctl:LENTCOPY
+te_l1:  call ebi
+        li   r1, 0x830F                 ; jae: not in the lent bytes ; ctl:LENTSPAN
+        li   r2, 2
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e32
+        li   r16, 2
+        and  r16, r15, r16
+        jz   r16, te_rd
+        ldc  r1, 0x684F3B4C             ; cmp r9,[rdi+lent_wend]
+        li   r16, 4
+        and  r16, r15, r16
+        jz   r16, te_w1
+        ldc  r1, 0x68473B4C             ; copy's: cmp r8,[rdi+lent_wend]
+te_w1:  li   r2, 4
+        call ebn
+        li   r1, 0x830F                 ; jae: read-only
+        li   r2, 2
+        call ebn
+        li   r1, 0
+        call e32
+te_rd:  ldc  r1, 0xE96057034C           ; add r10,[rdi+lent_delta]; jmp back past the check
+        li   r2, 5
+        call ebn
+        addi r16, r13, 4
+        sub  r1, r16, r44
+        addi r1, r1, -4                 ; ctl:LENTBACK
+        call e32
+        mov  r1, r11                    ; the span trap, behind the jump back
+        mov  r2, r44
+        call poke_rel
+        call tera
+        mov  r1, r14
+        li   r2, 9                      ; span
+        mov  r3, r10
+        call trap_block
+        li   r16, 2
+        and  r16, r15, r16
+        jz   r16, te_nx
+        addi r1, r11, 10                ; the read-only trap: its jae's rel32 lies 10 bytes past the span's
+        mov  r2, r44
+        call poke_rel
+        call tera
+        mov  r1, r14
+        li   r2, 22                     ; read-only
+        mov  r3, r10
+        call trap_block
+te_nx:  addi r8, r8, 1
+        jmp  te_l
+te_d:   ret
+; tera: r9 a TC's first index -> r4 its loop + 1
+tera:   ld.64 r1, r62, 8
+        addi r2, r9, 3
+        call get32
+        li   r16, 16
+        shr  r4, r0, r16
+        ret
+
+; trap_block: r1 the steps, r2 the code (0: a bail), r3 the pc, r4 its loop + 1 -> the loop written back, count,
+; set the code, leave at the pc (jit_exit.c)
+trap_block: save r8, r10
+        mov  r8, r2
+        mov  r9, r3
+        mov  r10, r1
+        mov  r1, r4
+        call rafl                       ; ctl:RANOTRAP
+        mov  r1, r10
+        addi r1, r1, 0                  ; ctl:TRAPBLK
+        call add_steps
+        jz   r8, tb_x
+        ldc  r1, 0x1847C7
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e32
+tb_x:   mov  r1, r9
+        jnz  r8, tb_t
+        call bail                       ; code 0: a bail (twin.tasm)
+        ret
+tb_t:   call exit_to
+        ret
+
+; emit_restore: put back what the frame in rdx saved (jit_mem.c): two jumps past it, and its copy loop
+emit_restore: save r8, r9
+        ldd  r1, t_rst1
+        call ebi
+        mov  r8, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_rst2
+        call ebi
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        call rst_work
+        mov  r1, r8
+        mov  r2, r44
+        call poke_rel
+        mov  r1, r9
+        mov  r2, r44
+        call poke_rel
+        ret
+; rst_work: the restore itself (jit_mem.c's restore_work)
+rst_work: save r10, r10
+        ldd  r1, t_rst3
+        call ebi
+        li   r1, 8                      ; SAVE_VAL
+        call e32
+        mov  r10, r44                   ; the loop
+        ldd  r1, t_rst4
+        call ebi
+        sub  r1, r10, r44               ; ctl:RESTORE
+        addi r1, r1, -4
+        call e32
+        ret
+; emit_restore_hot: a ret's restore with its work out of line -> r0 the place of the rel32 a frame that
+; saved leaves by, r1 where the work jumps back to. emit_restore_cold: r1 that place, r2 where to jump back.
+emit_restore_hot: save r8, r9
+        ldd  r1, t_rst1
+        call ebi
+        mov  r8, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_rst2n
+        call ebi
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        mov  r1, r8
+        mov  r2, r44
+        call poke_rel
+        mov  r0, r9
+        mov  r1, r44
+        ret
+emit_restore_cold: save r8, r8
+        mov  r8, r2
+        mov  r2, r44
+        call poke_rel
+        call rst_work
+        li   r1, 0xE9
+        call e8
+        sub  r1, r8, r44                ; ctl:RETCOLD
+        addi r1, r1, -4
+        call e32
+        ret
+
+; prologue: an entry stub's (jit_exit.c's emit_prologue). Win64 takes its arguments in rcx, rdx, r8; POSIX in rdi,
+; rsi, rdx.
+prologue: jz r58, pr_p                  ; ctl:PRO
+        ld.64 r16, r62, 2264            ; stage 13: a float build's room for xmm6-xmm15 (xmm_enter)
+        jnz  r16, pr_x
+        ldd  r1, pro_w
+        li   r2, 28
+        jmp  ebs
+pr_x:   ldd  r1, pro_wx
+        li   r2, 39
+        jmp  ebs
+pr_p:   ldd  r1, pro_p
+        li   r2, 25
+        jmp  ebs
+; epilogue: a region's own (jit_emit.c): unbias r15 and add it to the steps, (stage 13) put back the saved ones of
+; xmm6-xmm15, pop, ret
+epilogue: ldd r1, epi1
+        call ebi
+        ld.64 r16, r62, 2264
+        jz   r16, ep_2
+        ldd  r1, t_xexit
+        call ebi
+ep_2:   ldd  r1, epi2
+        jmp  ebi
+
+.data pro_w                     ; stage 11: push rbp, last
+.byte 0x53, 0x56, 0x57, 0x41, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x55
+.byte 0x48, 0x89, 0xCB, 0x48, 0x89, 0xD6, 0x4C, 0x89, 0xC7
+.byte 0x4C, 0x8B, 0x7F, 0x50, 0x49, 0xF7, 0xDF
+.data pro_wx                    ; stage 13: then sub rsp, 176; mov byte [rsp], 0 (xmm_enter)
+.byte 0x53, 0x56, 0x57, 0x41, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x55
+.byte 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC6, 0x04, 0x24, 0x00
+.byte 0x48, 0x89, 0xCB, 0x48, 0x89, 0xD6, 0x4C, 0x89, 0xC7
+.byte 0x4C, 0x8B, 0x7F, 0x50, 0x49, 0xF7, 0xDF
+.data pro_p
+.byte 0x53, 0x56, 0x57, 0x41, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x55
+.byte 0x48, 0x89, 0xFB, 0x48, 0x89, 0xD7
+.byte 0x4C, 0x8B, 0x7F, 0x50, 0x49, 0xF7, 0xDF
+.data epi1
+.byte 0x4C, 0x03, 0x7F, 0x50, 0x4C, 0x01, 0x3E
+.data epi2
+.byte 0x5D, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5F, 0x5F, 0x5E, 0x5B, 0xC3
+.data t_xexit                   ; xmm_exit: for i < 10, while i < [rsp]: movups xmm(6+i), [rsp+16+16i]; add rsp, 176
+.byte 0x80, 0x3C, 0x24, 0x00, 0x0F, 0x86, 0x9D, 0x00, 0x00, 0x00, 0x0F, 0x10, 0x74, 0x24, 0x10, 0x80, 0x3C, 0x24
+.byte 0x01, 0x0F, 0x86, 0x8E, 0x00, 0x00, 0x00, 0x0F, 0x10, 0x7C, 0x24, 0x20, 0x80, 0x3C, 0x24, 0x02, 0x0F, 0x86
+.byte 0x7F, 0x00, 0x00, 0x00, 0x44, 0x0F, 0x10, 0x44, 0x24, 0x30, 0x80, 0x3C, 0x24, 0x03, 0x0F, 0x86, 0x6F, 0x00
+.byte 0x00, 0x00, 0x44, 0x0F, 0x10, 0x4C, 0x24, 0x40, 0x80, 0x3C, 0x24, 0x04, 0x0F, 0x86, 0x5F, 0x00, 0x00, 0x00
+.byte 0x44, 0x0F, 0x10, 0x54, 0x24, 0x50, 0x80, 0x3C, 0x24, 0x05, 0x0F, 0x86, 0x4F, 0x00, 0x00, 0x00, 0x44, 0x0F
+.byte 0x10, 0x5C, 0x24, 0x60, 0x80, 0x3C, 0x24, 0x06, 0x0F, 0x86, 0x3F, 0x00, 0x00, 0x00, 0x44, 0x0F, 0x10, 0x64
+.byte 0x24, 0x70, 0x80, 0x3C, 0x24, 0x07, 0x0F, 0x86, 0x2F, 0x00, 0x00, 0x00, 0x44, 0x0F, 0x10, 0xAC, 0x24, 0x80
+.byte 0x00, 0x00, 0x00, 0x80, 0x3C, 0x24, 0x08, 0x0F, 0x86, 0x1C, 0x00, 0x00, 0x00, 0x44, 0x0F, 0x10, 0xB4, 0x24
+.byte 0x90, 0x00, 0x00, 0x00, 0x80, 0x3C, 0x24, 0x09, 0x0F, 0x86, 0x09, 0x00, 0x00, 0x00, 0x44, 0x0F, 0x10, 0xBC
+.byte 0x24, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x81, 0xC4, 0xB0, 0x00, 0x00, 0x00
+.data t_chain1                  ; mov r8,[rdi+entry]; mov r9d,[r8+rax*4]; test r9d,r9d; jz
+.byte 0x4C, 0x8B, 0x47, 0x30, 0x45, 0x8B, 0x0C, 0x80, 0x45, 0x85, 0xC9, 0x0F, 0x84
+.data t_chain2                  ; mov r10,[rdi+code]; lea rax,[r10+r9+...]
+.byte 0x4C, 0x8B, 0x57, 0x38, 0x4B, 0x8D, 0x44, 0x0A
+.data t_rst1                    ; mov r8,[rdi+save]; test r8,r8; jz
+.byte 0x4C, 0x8B, 0x47, 0x40, 0x4D, 0x85, 0xC0, 0x0F, 0x84
+.data t_rst2                    ; movzx eax, word [r8+rdx*2+range]; test eax,eax; jz
+.byte 0x41, 0x0F, 0xB7, 0x84, 0x50, 0x08, 0x00, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x84
+.data t_rst2n                   ; the same, jnz
+.byte 0x41, 0x0F, 0xB7, 0x84, 0x50, 0x08, 0x00, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85
+.data t_rst3                    ; clear the range; a; n; sp -= n; lea r9; lea r10,[r8+r10*8+...]
+.byte 0x66, 0x41, 0xC7, 0x84, 0x50, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00, 0x44, 0x0F, 0xB6, 0xC8, 0xC1, 0xE8, 0x08
+.byte 0x45, 0x8B, 0x10, 0x41, 0x29, 0xC2, 0x45, 0x89, 0x10, 0x4E, 0x8D, 0x0C, 0xCB, 0x4F, 0x8D, 0x94, 0xD0
+.data t_rst4                    ; the loop: copy a word back; dec eax; jnz
+.byte 0x4D, 0x8B, 0x1A, 0x4D, 0x89, 0x19, 0x49, 0x83, 0xC2, 0x08, 0x49, 0x83, 0xC1, 0x08, 0xFF, 0xC8, 0x0F, 0x85
+.data t_lent                    ; lea r9d,[r10+0x7FFFFFF8]; add r9, r8; cmp r9,[rdi+lent_end]
+.byte 0x45, 0x8D, 0x8A, 0xF8, 0xFF, 0xFF, 0x7F, 0x4D, 0x01, 0xC1, 0x4C, 0x3B, 0x4F, 0x58
+.data t_lentc                   ; copy's: lea r8d,[r10+0x7FFFFFF8]; add r8, rcx; cmp r8,[rdi+lent_end]
+.byte 0x45, 0x8D, 0x82, 0xF8, 0xFF, 0xFF, 0x7F, 0x49, 0x01, 0xC8, 0x4C, 0x3B, 0x47, 0x58

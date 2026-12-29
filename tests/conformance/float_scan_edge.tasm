@@ -1,0 +1,126 @@
+;;needs float
+; EDGE GATE for the float SCAN: the TAIL, and the values that must be EXCLUDED.
+;
+; Two gaps this closes, both real before it existed:
+;
+;   1. THE TAIL WAS UNTESTED. Every other float scan test uses a row count that
+;      is a multiple of 8, so the vector loop consumed everything and the
+;      scalar tail handler never ran. 13 rows = one 8-row block plus a 5-row
+;      tail, so both paths execute and the tail must resume the lane mapping at
+;      lane 0 rather than restart it somewhere else.
+;
+;   2. NaN, -inf AND -0.0 IN A COLUMN WERE UNTESTED. `v > thresh` is false for
+;      all three at thresh = 0.0, so each must be excluded from BOTH the count
+;      and the sum rather than poisoning either. That matters more for the
+;      vector kernel than the scalar one: it computes the sum by ANDing the
+;      value with a comparison mask and adding unconditionally, so a mask that
+;      let a NaN through would produce a NaN total, and one that mishandled the
+;      sign of -0.0 would be invisible in most data.
+;
+; THE VALUES, written as raw bit patterns where they have to be, because these
+; are bytes in a column rather than results of arithmetic:
+;
+;   row  0   1.0                     lane 0
+;   row  1   NaN   0x7FF8...         lane 1   EXCLUDED
+;   row  2  -inf   0xFFF0...         lane 2   EXCLUDED
+;   row  3  -0.0   (0.0 * -1.0)      lane 3   EXCLUDED  (-0.0 > 0.0 is false)
+;   row  4   2.0                     lane 4
+;   row  5   4.0                     lane 5
+;   row  6   8.0                     lane 6
+;   row  7  16.0                     lane 7
+;   row  8  32.0                     lane 0   <- tail begins here
+;   row  9  64.0                     lane 1
+;   row 10 128.0                     lane 2
+;   row 11 256.0                     lane 3
+;   row 12 512.0                     lane 4
+;
+;   lane 0 = 1 + 32 = 33      lane 4 = 2 + 512 = 514
+;   lane 1 = 64               lane 5 = 4
+;   lane 2 = 128              lane 6 = 8
+;   lane 3 = 256              lane 7 = 16
+;
+;   count = 13 - 3 excluded  = 10
+;   sum   = 33+64+128+256+514+4+8+16 = 1023
+;
+; Every value is a small power of two, so the total is EXACT and this test says
+; nothing about grouping — that is float_scan_lanes' job. Here the point is that
+; the tail runs and that three hostile values stay out of the answer.
+.mem 65536
+.entry main
+main:
+    li  r1, 8
+    alloc.arena r2, r1              ; chunk vector: one reference
+    ldc r3, 104                     ; 13 rows x 8 B
+    alloc.arena r4, r3
+    st.64 r2, r4, 0
+
+    li  r5, 1
+    i2f r5, r5
+    st.64 r4, r5, 0                 ; row 0 = 1.0
+
+    ldc r6, 9221120237041090560     ; 0x7FF8000000000000 — quiet NaN, raw bits
+    st.64 r4, r6, 8                 ; row 1
+
+    ldc r7, -4503599627370496       ; 0xFFF0000000000000 — -inf, raw bits
+    st.64 r4, r7, 16                ; row 2
+
+    li  r8, 0
+    i2f r8, r8                      ; +0.0
+    li  r9, -1
+    i2f r9, r9                      ; -1.0
+    fmul r8, r8, r9                 ; -0.0, built rather than written as bits
+    st.64 r4, r8, 24                ; row 3
+
+    li  r10, 2
+    i2f r10, r10
+    st.64 r4, r10, 32               ; row 4 = 2.0
+    li  r10, 4
+    i2f r10, r10
+    st.64 r4, r10, 40               ; row 5 = 4.0
+    li  r10, 8
+    i2f r10, r10
+    st.64 r4, r10, 48               ; row 6 = 8.0
+    li  r10, 16
+    i2f r10, r10
+    st.64 r4, r10, 56               ; row 7 = 16.0
+    li  r10, 32
+    i2f r10, r10
+    st.64 r4, r10, 64               ; row 8 = 32.0  — tail
+    li  r10, 64
+    i2f r10, r10
+    st.64 r4, r10, 72               ; row 9 = 64.0
+    li  r10, 128
+    i2f r10, r10
+    st.64 r4, r10, 80               ; row 10 = 128.0
+    ldc r10, 256
+    i2f r10, r10
+    st.64 r4, r10, 88               ; row 11 = 256.0
+    ldc r10, 512
+    i2f r10, r10
+    st.64 r4, r10, 96               ; row 12 = 512.0
+
+    li  r11, 16
+    alloc.arena r12, r11            ; destination: count, then sum
+    li  r11, 64
+    alloc.arena r13, r11            ; descriptor
+    li  r14, 3
+    st.16 r13, r14, 0               ; kind = TV_SCAN
+    li  r14, 3
+    st.16 r13, r14, 2               ; acc  = TA_F64
+    li  r14, 13
+    st.32 r13, r14, 4               ; quantity = 13 rows
+    st.64 r13, r12, 8               ; REF0 = destination
+    st.64 r13, r2, 16               ; REF1 = chunk vector
+    li  r14, 0
+    st.64 r13, r14, 32              ; P0 = threshold 0.0
+    li  r14, 1
+    st.64 r13, r14, 40              ; P1 = nchunk = 1
+    li  r14, 13
+    st.64 r13, r14, 48              ; P2 = rows per chunk
+
+    vop r13
+
+    ld.64 r20, r12, 0               ; count — must be 10, not 13
+    ld.64 r21, r12, 8               ; sum, as f64 bits
+    f2i r22, r21                    ; sum as an integer — must be 1023
+    halt

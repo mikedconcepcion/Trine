@@ -1,0 +1,17 @@
+; 65,534 resets in a compiled loop take the arena's epoch to 65,535 (an allocation shows it); one
+; more wraps it past 0 to 1 (a second allocation, at the same base, shows that); the first reference, its
+; header now the second object's, traps gen (10).
+.mem 4096
+        jmp  go
+go:
+        li   r9, 65534
+lp:
+        reset
+        addi r9, r9, -1
+        jnz  r9, lp
+        li   r1, 16
+        alloc.arena r12, r1
+        reset
+        alloc.arena r13, r1
+        ld.64 r14, r12, 0
+        halt

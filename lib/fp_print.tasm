@@ -1,0 +1,723 @@
+; lib/fp_print.tasm: binary64 to decimal text, correctly rounded: C99's "%.Pg" and "%.Nf".
+;
+;   fp_fmtg  r1 the binary64's bits, r2 P (1..17), r3 a reference, r4 an offset -> "%.Pg"'s text written there,
+;            r0 its length
+;   fp_fmtf  the same with r2 N (0..9): "%.Nf"
+;
+; As glibc's and MinGW's own printf (not msvcrt's) write them: ties to even, "inf" and "-inf", "nan" whatever
+; its sign (MinGW's; glibc writes "-nan"), at least two exponent digits, "%g" without '#' dropping trailing
+; zeros and a bare point. "%g" needs room for 32 bytes, and bytes of it past the text may change (it writes
+; its trailing zeros, then drops them); "%f" writes its text alone, at most 330 bytes (1.8e308 has 309
+; digits). Past the reference, the write traps. Only r0-r7 and r16-r31 change (SPEC 4.6, narrowed as in
+; lib/fp_read.tasm).
+;
+; Kept: r1 |v|'s bits, r2 P or N, r3 the reference, r4 where the text starts, r5 where it is, r6 m and r7 e
+; (v = m 2^e); in "%g" r18 q, r19 M (m normalized), r20 k. fp_pst: 0 E (v = M 2^E); 64..447 the digits of a
+; "%f" past 2^63. The digits go straight into the text, two a step (fp_p2d).
+
+fp_fmtg:
+        mov  r5, r4
+        call fp_pspec                   ; nan, inf, the sign: r16 1 when that is the whole text
+        jnz  r16, fp_pend
+        jnz  r1, fp_g_nz
+        li   r16, 48                    ; '0'
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        jmp  fp_pend
+fp_g_nz:
+        call fp_pdec
+        ldc  r0, 0x10000000000000
+        ltu  r0, r6, r0
+        jnz  r0, fp_g_sub
+        li   r0, 11                     ; normal: M = m 2^11
+        shl  r19, r6, r0
+        addi r16, r7, -11               ; E
+        jmp  fp_g_e
+fp_g_sub:
+        mov  r17, r6
+        call fp_norm                    ; r17 M, r18 the shift
+        mov  r19, r17
+        sub  r16, r7, r18               ; E
+fp_g_e:
+        ldd  r0, fp_pst
+        st.64 r0, r16, 0
+        addi r16, r16, 63               ; k: y = log2 v, its fraction linear in M (log2(1+f) >= f, so never above),
+        li   r0, 16                     ; times log10 2 by a constant below it for y >= 0 and above it for y < 0
+        shl  r16, r16, r0
+        li   r0, 47
+        shr  r17, r19, r0
+        ldc  r0, 0xFFFF
+        and  r17, r17, r0
+        add  r16, r16, r17
+        ldc  r17, 78913
+        li   r0, 0
+        le   r0, r0, r16
+        jnz  r0, fp_g_k
+        ldc  r17, 78914
+fp_g_k:
+        mul  r16, r16, r17
+        li   r0, 34
+        sar  r20, r16, r0               ; floor(log10 v), or one less
+fp_g_try:
+        sub  r18, r2, r20
+        addi r18, r18, -1               ; q = P - 1 - k
+        call fp_gfast                   ; lib/fp_pfast.tasm (floats) or lib/fp_pnofast.tasm: r0 0 (the general
+        jz   r0, fp_gslow               ; method), 1 (r17 D) or 2 (k one low). Called, not jumped to, so no
+        li   r16, 1                     ; branch comes back into this file from after it: the JIT reads a
+        eq   r16, r0, r16               ; backward branch as a loop, and one from fp_pfast's place made most of
+        jnz  r16, fp_gD                 ; this file one, its references then uncached
+fp_glow:                                ; X = v 10^q >= 10^P: k was one low
+        addi r20, r20, 1
+        jmp  fp_g_try
+
+; The general method: X = M 2^E 5^q 2^q, 5^q ~ T 2^(L - 127) (fast_float's table, L = floor(q log2 5)), so
+; X ~ (M T >> 64) 2^-S, S = 63 - E - L - q; zh, the product's high word, holds d0 = floor(X) above sh = S - 64.
+fp_gslow:
+        addi r16, r18, 342
+        li   r0, 4
+        shl  r27, r16, r0               ; T's byte
+        ldd  r0, fp_pow5
+        ldx.64 r22, r0, r27
+        mov  r21, r19
+        call fp_mul                     ; r21 zh, r22 zl: M times T's high word
+        ldc  r0, 152170
+        mul  r16, r18, r0
+        li   r0, 16
+        sar  r16, r16, r0               ; L
+        ldd  r0, fp_pst
+        ld.64 r17, r0, 0
+        add  r16, r16, r17
+        add  r16, r16, r18
+        li   r0, -1
+        sub  r16, r0, r16               ; sh = -1 - E - L - q
+        li   r0, 12
+        lt   r0, r0, r2
+        jnz  r0, fp_g_both
+        shr  r17, r21, r16              ; P <= 12 (sh >= 18): d0; the error is under one unit of zh
+        ldd  r23, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r23, r23, r0
+        leu  r0, r23, r17
+        jnz  r0, fp_glow                ; d0 >= 10^P ; ctl:NO_LOW
+        li   r0, 1
+        shl  r24, r0, r16
+        addi r24, r24, -1
+        and  r24, r21, r24              ; fh, the fraction's high bits
+        addi r25, r16, -1
+        shl  r25, r0, r25               ; a half
+        addi r26, r24, 1
+        ltu  r0, r26, r25
+        jnz  r0, fp_gD                  ; fh + 1 < half: below it
+        ltu  r0, r25, r24
+        jnz  r0, fp_g_up                ; fh > half: above it
+        jmp  fp_gexact                  ; ctl:NO_EXACT
+fp_g_both:                              ; P > 12: add the high word of M times T's low word
+        mov  r28, r21
+        mov  r29, r22
+        mov  r30, r16
+        addi r27, r27, 8
+        ldd  r0, fp_pow5
+        ldx.64 r22, r0, r27
+        mov  r21, r19
+        call fp_mul
+        add  r22, r29, r21              ; zl
+        ltu  r0, r22, r29
+        add  r21, r28, r0               ; zh, with the carry
+        mov  r16, r30
+        shr  r17, r21, r16              ; d0; the error is under three units of zl
+        ldd  r23, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r23, r23, r0
+        leu  r0, r23, r17
+        jnz  r0, fp_glow                ; d0 >= 10^P ; ctl:NO_LOW
+        li   r0, 1
+        shl  r24, r0, r16
+        addi r24, r24, -1
+        and  r24, r21, r24              ; fh
+        addi r25, r16, -1
+        shl  r25, r0, r25               ; half
+        addi r26, r25, -1
+        ltu  r0, r24, r26
+        jnz  r0, fp_gD                  ; fh < half - 1
+        eq   r0, r24, r26
+        jz   r0, fp_g_b2
+        li   r0, -1
+        ne   r0, r22, r0
+        jnz  r0, fp_gD                  ; fh = half - 1 and zl + 2 does not carry
+fp_g_b2:
+        ltu  r0, r25, r24
+        jnz  r0, fp_g_up                ; fh > half
+        eq   r0, r24, r25
+        jz   r0, fp_gexact              ; ctl:NO_EXACT
+        jnz  r22, fp_g_up               ; fh = half and zl >= 1
+        jmp  fp_gexact                  ; ctl:NO_EXACT
+fp_g_up:
+        addi r17, r17, 1
+        jmp  fp_gD
+
+; Exact: 2 m 2^e 10^q against 2 d0 + 1 in big numbers (A at fp_big's byte 128, B at 896; lib/fp_round.tasm).
+fp_gexact:
+        ldd  r28, fp_big
+        li   r0, 32
+        shl  r16, r6, r0
+        shr  r16, r16, r0
+        li   r21, 128
+        stx.64 r28, r16, r21
+        shr  r16, r6, r0
+        li   r21, 136
+        stx.64 r28, r16, r21            ; A = m
+        add  r16, r17, r17
+        addi r16, r16, 1
+        shl  r23, r16, r0
+        shr  r23, r23, r0
+        li   r21, 896
+        stx.64 r28, r23, r21
+        shr  r23, r16, r0
+        li   r21, 904
+        stx.64 r28, r23, r21            ; B = 2 d0 + 1
+        li   r1, 2                      ; A's limbs (r1, r6 and r7 are free from here)
+        li   r6, 2                      ; B's
+        li   r0, 0
+        lt   r0, r18, r0
+        jnz  r0, fp_gx_n
+        li   r21, 128
+        mov  r22, r1
+        mov  r29, r18
+        call fp_bpow5                   ; A = m 5^q
+        mov  r1, r22
+        jmp  fp_gx_s
+fp_gx_n:
+        li   r21, 896
+        mov  r22, r6
+        neg  r29, r18
+        call fp_bpow5                   ; B = (2 d0 + 1) 5^-q
+        mov  r6, r22
+fp_gx_s:
+        add  r23, r7, r18
+        addi r23, r23, 1                ; the power of two left: e + q + 1
+        li   r0, 0
+        lt   r0, r23, r0
+        jnz  r0, fp_gx_b
+        li   r21, 128
+        mov  r22, r1
+        call fp_bshl
+        mov  r1, r22
+        jmp  fp_gx_c
+fp_gx_b:
+        neg  r23, r23
+        li   r21, 896
+        mov  r22, r6
+        call fp_bshl
+        mov  r6, r22
+fp_gx_c:
+        mov  r22, r1
+        mov  r23, r6
+        call fp_bcmp
+        li   r0, 0
+        lt   r0, r16, r0
+        jnz  r0, fp_gD                  ; below the half: d0
+        jnz  r16, fp_g_up               ; above it: d0 + 1
+        li   r0, 1
+        and  r0, r17, r0                ; ctl:TIE_AWAY
+        add  r17, r17, r0               ; a tie: to even
+fp_gD:                                  ; r17 D, P digits, or 10^P when it carried
+        ldd  r16, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r16, r16, r0
+        ne   r0, r17, r16
+        jnz  r0, fp_g_dig
+        addi r0, r2, -1
+        li   r21, 3
+        shl  r0, r0, r21
+        ldd  r16, fp_pten
+        ldx.64 r17, r16, r0             ; 10^(P - 1)
+        addi r20, r20, 1
+fp_g_dig:
+        mov  r16, r17
+        mov  r17, r2
+        mov  r21, r3
+        li   r0, -4
+        lt   r0, r20, r0
+        jnz  r0, fp_gl_e                ; k < -4: exponential
+        lt   r0, r20, r2
+        jz   r0, fp_gl_e                ; k >= P
+        li   r0, 0
+        lt   r0, r20, r0
+        jnz  r0, fp_gl_s
+        add  r22, r5, r2                ; 0 <= k < P: the digits a byte on, the first k + 1 moved back, a point
+        call fp_pdigits
+        addi r16, r20, 1
+        mov  r22, r5
+fp_gl_m:
+        addi r23, r22, 1
+        ldx.8 r0, r3, r23
+        stx.8 r3, r0, r22
+        mov  r22, r23
+        addi r16, r16, -1
+        jnz  r16, fp_gl_m
+        li   r0, 46
+        stx.8 r3, r0, r22
+        add  r5, r5, r2
+        addi r5, r5, 1
+        call fp_pstrip
+        jmp  fp_pend
+fp_gl_s:                                ; -4 <= k < 0: "0.", -k - 1 zeros, the digits
+        li   r0, 48
+        stx.8 r3, r0, r5
+        addi r5, r5, 1
+        li   r0, 46
+        stx.8 r3, r0, r5
+        addi r5, r5, 1
+        li   r22, -1
+        sub  r22, r22, r20
+fp_gl_sz:
+        jz   r22, fp_gl_sd
+        li   r0, 48
+        stx.8 r3, r0, r5
+        addi r5, r5, 1
+        addi r22, r22, -1
+        jmp  fp_gl_sz
+fp_gl_sd:
+        add  r22, r5, r2
+        addi r22, r22, -1
+        call fp_pdigits
+        add  r5, r5, r2
+        call fp_pstrip
+        jmp  fp_pend
+fp_gl_e:                                ; d[.ddd]e+XX: the digits a byte on, the first moved back, a point
+        add  r22, r5, r2
+        call fp_pdigits
+        addi r22, r5, 1
+        ldx.8 r0, r3, r22
+        stx.8 r3, r0, r5
+        li   r0, 46
+        stx.8 r3, r0, r22
+        add  r5, r5, r2
+        addi r5, r5, 1
+        call fp_pstrip
+        li   r16, 101                   ; 'e'
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 43                    ; '+'
+        li   r0, 0
+        le   r0, r0, r20
+        jnz  r0, fp_gl_xs
+        li   r16, 45                    ; '-'
+        neg  r20, r20
+fp_gl_xs:
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r17, 2
+        li   r0, 100
+        lt   r0, r20, r0
+        jnz  r0, fp_gl_xd
+        li   r17, 3
+fp_gl_xd:
+        mov  r16, r20
+        add  r22, r5, r17
+        addi r22, r22, -1
+        call fp_pdigits
+        add  r5, r5, r17
+        jmp  fp_pend
+
+fp_fmtf:
+        mov  r5, r4
+        call fp_pspec
+        jnz  r16, fp_pend
+        li   r17, 0
+        li   r18, 0
+        jz   r1, fp_f_out               ; zero
+        call fp_pdec
+        call fp_ffast                   ; lib/fp_pfast.tasm (floats) or lib/fp_pnofast.tasm: r0 0 (the general
+        jz   r0, fp_fslow               ; method) or 1 (r17 D); called, as fp_gfast is
+fp_fD:                                  ; r17 D = v 10^N rounded, exactly (the fast path)
+        ldd  r21, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r21, r21, r0
+        div  r16, r17, r21
+        mul  r18, r16, r21
+        sub  r18, r17, r18              ; F
+        mov  r17, r16                   ; I
+        jmp  fp_f_out
+fp_fslow:
+        li   r0, 0
+        lt   r0, r7, r0
+        jnz  r0, fp_f_neg
+        li   r0, 10
+        lt   r0, r0, r7
+        jnz  r0, fp_f_big               ; e > 10: v >= 2^63
+        shl  r17, r6, r7                ; an integer below 2^63
+        li   r18, 0
+        jmp  fp_f_out
+fp_f_neg:                               ; v < 2^53: I = m >> sh, r = m - I 2^sh, F = r 10^N / 2^sh rounded
+        neg  r19, r7                    ; sh
+        li   r17, 0
+        mov  r20, r6
+        li   r0, 63
+        lt   r0, r0, r19
+        jnz  r0, fp_fn_r
+        shr  r17, r6, r19
+        shl  r0, r17, r19
+        sub  r20, r6, r0
+fp_fn_r:
+        li   r18, 0
+        li   r0, 83
+        lt   r0, r0, r19
+        jnz  r0, fp_f_out               ; sh > 83: r 10^N < 2^83 < a half, so F = 0
+        ldd  r21, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r22, r21, r0
+        mov  r21, r20
+        call fp_mul                     ; R = r 10^N: r21 high, r22 low
+        li   r0, 64
+        lt   r0, r19, r0
+        jnz  r0, fp_fn_lt
+        addi r23, r19, -64              ; sh >= 64: F = Rh >> (sh - 64)
+        shr  r18, r21, r23
+        li   r0, 1
+        shl  r24, r0, r23
+        addi r24, r24, -1
+        and  r23, r21, r24              ; the remainder: r23 high, r24 low
+        mov  r24, r22
+        li   r0, 64
+        eq   r0, r19, r0
+        jz   r0, fp_fn_h
+        li   r25, 0                     ; the half: r25 high, r26 low
+        ldc  r26, 0x8000000000000000
+        jmp  fp_fn_c
+fp_fn_h:
+        addi r0, r19, -65
+        li   r25, 1
+        shl  r25, r25, r0
+        li   r26, 0
+        jmp  fp_fn_c
+fp_fn_lt:                               ; sh < 64
+        li   r0, 64
+        sub  r0, r0, r19
+        shl  r18, r21, r0
+        shr  r0, r22, r19
+        or   r18, r18, r0               ; F
+        li   r0, 1
+        shl  r24, r0, r19
+        addi r24, r24, -1
+        and  r24, r22, r24
+        li   r23, 0
+        li   r25, 0
+        addi r0, r19, -1
+        li   r26, 1
+        shl  r26, r26, r0
+fp_fn_c:
+        ltu  r0, r25, r23
+        jnz  r0, fp_fn_up
+        ltu  r0, r23, r25
+        jnz  r0, fp_fn_ok
+        ltu  r0, r26, r24
+        jnz  r0, fp_fn_up
+        ltu  r0, r24, r26
+        jnz  r0, fp_fn_ok
+        mov  r0, r18                    ; a tie: to even, F's last digit (I's when N = 0)
+        jnz  r2, fp_fn_p
+        mov  r0, r17
+fp_fn_p:
+        li   r16, 1
+        and  r0, r0, r16
+        jz   r0, fp_fn_ok
+fp_fn_up:
+        addi r18, r18, 1
+fp_fn_ok:
+        ldd  r21, fp_pten
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r21, r21, r0
+        ne   r0, r18, r21
+        jnz  r0, fp_f_out
+        li   r18, 0                     ; F = 10^N: carried
+        addi r17, r17, 1
+fp_f_out:                               ; r17 I (< 2^63), r18 F (< 10^N)
+        li   r19, 1
+        ldd  r21, fp_pten
+fp_fo_c:
+        li   r0, 19
+        le   r0, r0, r19
+        jnz  r0, fp_fo_d
+        li   r0, 3
+        shl  r0, r19, r0
+        ldx.64 r0, r21, r0
+        ltu  r0, r17, r0
+        jnz  r0, fp_fo_d
+        addi r19, r19, 1
+        jmp  fp_fo_c
+fp_fo_d:
+        mov  r16, r17
+        mov  r17, r19
+        mov  r21, r3
+        add  r22, r5, r19
+        addi r22, r22, -1
+        call fp_pdigits
+        add  r5, r5, r19
+fp_f_frac:                              ; then a point and F's N digits
+        jz   r2, fp_pend
+        li   r0, 46
+        stx.8 r3, r0, r5
+        addi r5, r5, 1
+        mov  r16, r18
+        mov  r17, r2
+        mov  r21, r3
+        add  r22, r5, r2
+        addi r22, r22, -1
+        call fp_pdigits
+        add  r5, r5, r2
+        jmp  fp_pend
+fp_f_big:                               ; v = m 2^e >= 2^63: its digits from big numbers, 10^9 at a time, right to left
+        ldd  r28, fp_big
+        li   r0, 32
+        shl  r16, r6, r0
+        shr  r16, r16, r0
+        li   r21, 128
+        stx.64 r28, r16, r21
+        shr  r16, r6, r0
+        li   r21, 136
+        stx.64 r28, r16, r21
+        li   r21, 128
+        li   r22, 2
+        mov  r23, r7
+        call fp_bshl
+        mov  r1, r22                    ; A's limbs
+        li   r19, 447                   ; the next digit's byte
+fp_fb_l:
+        mov  r22, r1
+        call fp_bdiv9                   ; r16 the remainder
+        mov  r1, r22
+        ldd  r21, fp_pst
+        li   r25, 9
+fp_fb_d:
+        ldc  r0, 0xCCCCCCCD
+        mul  r26, r16, r0
+        li   r0, 35
+        shr  r26, r26, r0
+        li   r0, 10
+        mul  r0, r26, r0
+        sub  r0, r16, r0
+        addi r0, r0, 48
+        stx.8 r21, r0, r19
+        mov  r16, r26
+        addi r19, r19, -1
+        addi r25, r25, -1
+        jnz  r25, fp_fb_d
+        jnz  r1, fp_fb_l
+        addi r16, r19, 1
+fp_fb_z:                                ; past the leading zeros
+        ldx.8 r0, r21, r16
+        addi r0, r0, -48
+        jnz  r0, fp_fb_c
+        addi r16, r16, 1
+        jmp  fp_fb_z
+fp_fb_c:
+        li   r17, 448
+        call fp_pcopy
+        li   r18, 0
+        jmp  fp_f_frac
+
+fp_pend:
+        sub  r0, r5, r4
+        ret
+
+; ---- helpers ----
+fp_pspec:                               ; nan, inf, the sign -> r16 1 when written whole; else r1 |v|. Changes r0, r16.
+        li   r0, 1
+        shl  r16, r1, r0
+        li   r0, 53
+        shr  r16, r16, r0
+        ldc  r0, 0x7FF
+        ne   r0, r16, r0
+        jnz  r0, fp_ps_f
+        ldc  r0, 0xFFFFFFFFFFFFF
+        and  r16, r1, r0
+        jnz  r16, fp_ps_nan
+        li   r16, 0
+        lt   r16, r1, r16
+        jz   r16, fp_ps_i
+        li   r16, 45
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+fp_ps_i:
+        li   r16, 105
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 110
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 102
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 1
+        ret
+fp_ps_nan:
+        li   r16, 110
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 97
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 110
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r16, 1
+        ret
+fp_ps_f:
+        li   r16, 0
+        lt   r16, r1, r16
+        jz   r16, fp_ps_r
+        li   r16, 45
+        stx.8 r3, r16, r5
+        addi r5, r5, 1
+        li   r0, 1
+        shl  r1, r1, r0
+        shr  r1, r1, r0
+        li   r16, 0
+fp_ps_r:
+        ret
+
+fp_pdec:                                ; r1 |v| (finite, not 0) -> r6 m, r7 e: v = m 2^e. Changes r0.
+        ldc  r0, 0xFFFFFFFFFFFFF
+        and  r6, r1, r0
+        li   r0, 52
+        shr  r7, r1, r0
+        jz   r7, fp_pd_s
+        ldc  r0, 0x10000000000000
+        or   r6, r6, r0
+        addi r7, r7, -1075
+        ret
+fp_pd_s:
+        li   r7, -1074
+        ret
+
+fp_pdigits:                             ; r16 a value >= 0, r17 n, r21 a reference, r22 a byte -> the value's last n
+        ldd  r26, fp_p2d                ; digits, zero-padded, ending at that byte. Changes r0, r16, r22-r27.
+        mov  r27, r17
+fp_pg_c:                                ; the next 8 digits: r24 = r16 mod 10^8, r16 / 10^8
+        ldc  r0, 100000000
+        ltu  r23, r16, r0
+        jz   r23, fp_pg_v
+        mov  r24, r16
+        li   r16, 0
+        jmp  fp_pg_8
+fp_pg_v:
+        div  r23, r16, r0
+        mul  r24, r23, r0
+        sub  r24, r16, r24
+        mov  r16, r23
+fp_pg_8:
+        li   r25, 4
+fp_pg_l:
+        li   r0, 2
+        lt   r0, r27, r0
+        jnz  r0, fp_pg_1
+        ldc  r0, 0x51EB851F
+        mul  r23, r24, r0
+        li   r0, 37
+        shr  r23, r23, r0               ; x / 100, for x < 2^32
+        li   r0, 100
+        mul  r0, r23, r0
+        sub  r0, r24, r0
+        add  r0, r0, r0
+        ldx.16 r0, r26, r0              ; x mod 100's two digits
+        addi r22, r22, -1
+        stx.16 r21, r0, r22
+        addi r22, r22, -1
+        mov  r24, r23
+        addi r27, r27, -2
+        addi r25, r25, -1
+        jnz  r25, fp_pg_l
+        jnz  r27, fp_pg_c
+        ret
+fp_pg_1:
+        jz   r27, fp_pg_r
+        ldc  r0, 0xCCCCCCCD
+        mul  r23, r24, r0
+        li   r0, 35
+        shr  r23, r23, r0               ; x / 10
+        li   r0, 10
+        mul  r0, r23, r0
+        sub  r0, r24, r0
+        addi r0, r0, 48
+        stx.8 r21, r0, r22
+fp_pg_r:
+        ret
+
+fp_pstrip:                              ; drop the '0's ending the text, then a '.' there. Changes r0, r16.
+        addi r16, r5, -1
+        ldx.8 r0, r3, r16
+        addi r0, r0, -48
+        jnz  r0, fp_pz_p
+        mov  r5, r16
+        jmp  fp_pstrip
+fp_pz_p:
+        addi r0, r0, 2                  ; '.' is '0' - 2
+        jnz  r0, fp_pz_r
+        mov  r5, r16
+fp_pz_r:
+        ret
+
+fp_pcopy:                               ; fp_pst's bytes r16 .. r17 - 1 to the text. Changes r0, r16, r23.
+        ldd  r23, fp_pst
+fp_pc_l:
+        lt   r0, r16, r17
+        jz   r0, fp_pc_r
+        ldx.8 r0, r23, r16
+        stx.8 r3, r0, r5
+        addi r5, r5, 1
+        addi r16, r16, 1
+        jmp  fp_pc_l
+fp_pc_r:
+        ret
+
+fp_bdiv9:                               ; A (r22 limbs) / 10^9 in place -> r16 the remainder, r22 the limbs left (0
+        ldd  r28, fp_big                ; when A is 0). Changes r0, r16, r22, r24-r28.
+        li   r16, 0
+        li   r0, 3
+        shl  r27, r22, r0
+        addi r27, r27, 128
+fp_bd_l:
+        li   r0, 128
+        le   r0, r27, r0
+        jnz  r0, fp_bd_t
+        addi r27, r27, -8
+        ldx.64 r24, r28, r27
+        li   r0, 32
+        shl  r25, r16, r0
+        or   r25, r25, r24              ; below 10^9 2^32 < 2^62
+        ldc  r0, 1000000000
+        div  r26, r25, r0
+        mul  r16, r26, r0
+        sub  r16, r25, r16
+        stx.64 r28, r26, r27
+        jmp  fp_bd_l
+fp_bd_t:
+        jz   r22, fp_bd_r
+        li   r0, 3
+        shl  r27, r22, r0
+        addi r27, r27, 120
+        ldx.64 r24, r28, r27
+        jnz  r24, fp_bd_r
+        addi r22, r22, -1
+        jmp  fp_bd_t
+fp_bd_r:
+        ret
+
+; "00" .. "99".
+.data fp_p2d
+        .ascii "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849"
+        .ascii "5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+; 10^0 .. 10^19, unsigned.
+.data fp_pten
+        .i64 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000
+        .i64 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000
+        .i64 10000000000000000, 100000000000000000, 1000000000000000000, 0x8AC7230489E80000
+.data fp_pst
+        .zero 448

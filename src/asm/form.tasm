@@ -1,0 +1,596 @@
+; ---- pass 2: the instruction forms (asm.c's switch on form) --------------------------------------------------
+; Each is entered by do_line's callx with r1 the opcode, r2 the operands' count, r3 the mnemonic's length (in MB),
+; checks as asm.c does, in its order, and emits one word.
+
+; arity: r2 n, r3 the mnemonic's length, r4 what the form takes: returns if they agree, else "%s takes ...".
+arity:  ne   r16, r2, r4
+        jnz  r16, ar_bad
+        ret
+ar_bad: ldd  r5, m_noops
+        jz   r4, ar_m
+        ldd  r5, m_1op
+        li   r16, 1
+        eq   r16, r4, r16
+        jnz  r16, ar_m
+        ldd  r5, m_2ops
+        li   r16, 2
+        eq   r16, r4, r16
+        jnz  r16, ar_m
+        ldd  r5, m_3ops
+ar_m:   mov  r4, r3
+        li   r1, 0
+        mov  r2, r62
+        li   r3, 0
+        jmp  e_prs
+
+; op0..op2: operand k's view into r1, r2.
+op0:    ld.64 r1, r46, 0
+        ld.64 r2, r46, 8
+        ret
+op1:    ld.64 r1, r46, 16
+        ld.64 r2, r46, 24
+        ret
+op2:    ld.64 r1, r46, 32
+        ld.64 r2, r46, 40
+        ret
+
+; emit: r1 the word, at PC.
+emit:   li   r16, 2
+        shl  r2, r44, r16
+        mov  r23, r1
+        mov  r1, r50
+        call ca_at
+        stx.32 r0, r23, r1
+        addi r44, r44, 1
+        ret
+
+f_none: li   r4, 0
+        call arity
+        jmp  emit
+
+f_r:    save r8, r8
+        mov  r8, r1
+        li   r4, 1
+        call arity
+        call op0
+        call reg
+        li   r16, 8
+        shl  r0, r0, r16
+        or   r1, r8, r0
+        tail emit
+
+f_rr:   save r8, r9
+        mov  r8, r1
+        li   r4, 2
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call reg
+        li   r16, 0x59                  ; save: a <= b
+        ne   r17, r8, r16
+        jnz  r17, frr_ok
+        lt   r17, r0, r9
+        jnz  r17, frr_bad
+frr_ok: li   r16, 14
+        shl  r17, r0, r16
+        li   r16, 8
+        shl  r18, r9, r16
+        or   r1, r8, r18
+        or   r1, r1, r17
+        tail emit
+frr_bad: mov r20, r9
+        mov  r21, r0
+        call e_begin
+        ldd  r1, m_saver
+        call e_lit
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_commar
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        ldd  r1, m_save2
+        call e_lit
+        jmp  fail
+
+f_rrr:  save r8, r11
+        mov  r8, r1
+        mov  r11, r3                    ; the mnemonic's length: a span instruction's error names it
+        li   r4, 3
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call reg
+        mov  r10, r0
+        call op2
+        call reg
+        li   r16, 0x7D                  ; vgroup.f64 (0x7D): each names four registers, none past r60
+        eq   r18, r8, r16
+        li   r16, 0x83                  ; vdot2n.f32x16 (0x83): the same limit, its own reason
+        eq   r19, r8, r16
+        or   r16, r18, r19
+        jz   r16, f3_vm
+        li   r16, 60
+        lt   r17, r16, r9
+        jnz  r17, f3_g2
+        lt   r17, r16, r10
+        jnz  r17, f3_g2
+        lt   r17, r16, r0
+        jnz  r17, f3_g2
+        jmp  f3_ok
+f3_g2:  jnz  r19, f3_nbad
+        jmp  f3_gbad
+f3_vm:  li   r16, 0x7B                  ; vmap.i64 (0x7B): the first two are not r63, the third not r62, r63
+        ne   r16, r8, r16
+        jnz  r16, f3_vz
+        li   r16, 62
+        lt   r17, r16, r9
+        jnz  r17, f3_mbad
+        lt   r17, r16, r10
+        jnz  r17, f3_mbad
+        li   r16, 61
+        lt   r17, r16, r0
+        jnz  r17, f3_mbad
+        jmp  f3_ok
+f3_vz:  li   r16, 0x7C
+        eq   r17, r8, r16
+        li   r16, 0x82
+        eq   r18, r8, r16
+        or   r17, r17, r18
+        jz   r17, f3_vs
+        li   r16, 62
+        lt   r17, r16, r9
+        jnz  r17, f3_zbad
+        lt   r17, r16, r10
+        jnz  r17, f3_zbad
+        lt   r17, r16, r0
+        jnz  r17, f3_zbad
+        jmp  f3_ok
+f3_vs:  li   r16, 0x79                  ; vsel.i64, vsel.f64 (0x79, 0x7A): the first two are not r63,
+        sub  r16, r8, r16               ; the third (a triple) not r62 or r63; vsel.i32 (0x81) too
+        li   r17, 2
+        ltu  r16, r16, r17
+        li   r17, 0x81
+        eq   r17, r8, r17
+        or   r16, r16, r17
+        jz   r16, f3_vd
+        li   r16, 62
+        lt   r17, r16, r9
+        jnz  r17, f3_xbad
+        lt   r17, r16, r10
+        jnz  r17, f3_xbad
+        li   r16, 61
+        lt   r17, r16, r0
+        jnz  r17, f3_xbad
+        jmp  f3_ok
+f3_vd:  li   r16, 0x75                  ; vdot.f32 .. vdot2.f32x16 (0x75-0x78): the second and third
+        sub  r16, r8, r16               ; are not r63, nor the first of vdot2 (0x77, 0x78), which writes it and the next
+        li   r17, 4
+        ltu  r16, r16, r17
+        jz   r16, f3_sp
+        li   r16, 62
+        lt   r17, r16, r10
+        jnz  r17, f3_vbad
+        lt   r17, r16, r0
+        jnz  r17, f3_vbad
+        li   r17, 0x77
+        lt   r17, r8, r17
+        jnz  r17, f3_ok
+        lt   r17, r16, r9
+        jnz  r17, f3_vbad
+        jmp  f3_ok
+f3_sp:  li   r16, 0x70                  ; vsum.i64 .. vmax.f64 (0x70-0x74): the second is not r63
+        sub  r16, r8, r16
+        li   r17, 5
+        ltu  r16, r16, r17
+        li   r17, 0x7F                  ; vmin.i32, vmax.i32 (0x7F, 0x80) too
+        sub  r17, r8, r17
+        li   r18, 2
+        ltu  r17, r17, r18
+        or   r16, r16, r17
+        jz   r16, f3_cp
+        li   r16, 62
+        lt   r17, r16, r10
+        jnz  r17, f3_sbad
+        jmp  f3_ok
+f3_cp:  li   r16, 0x49                  ; copy: neither of the first two is r63
+        ne   r17, r8, r16
+        jnz  r17, f3_ok
+        li   r16, 62
+        lt   r17, r16, r9
+        jnz  r17, f3_bad
+        lt   r17, r16, r10
+        jnz  r17, f3_bad
+f3_ok:  li   r16, 20
+        shl  r17, r0, r16
+        li   r16, 14
+        shl  r18, r10, r16
+        or   r17, r17, r18
+        li   r16, 8
+        shl  r18, r9, r16
+        or   r17, r17, r18
+        or   r1, r8, r17
+        tail emit
+f3_bad: mov  r20, r9
+        mov  r21, r10
+        mov  r22, r0
+        call e_begin
+        ldd  r1, m_copyr
+        call e_lit
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_commar
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        ldd  r1, m_commar
+        call e_lit
+        mov  r1, r22
+        call e_dec
+        ldd  r1, m_copy2
+        call e_lit
+        jmp  fail
+f3_xbad: ldd r23, m_vsel2                ; the same shape, its own reason
+        jmp  f3_sb
+f3_gbad: ldd r23, m_vgrp2
+        jmp  f3_sb
+f3_nbad: ldd r23, m_vdn2
+        jmp  f3_sb
+f3_mbad: ldd r23, m_vmap2
+        jmp  f3_sb
+f3_zbad: ldd r23, m_vzip2
+        jmp  f3_sb
+f3_vbad: ldd r23, m_vdot2                ; the same shape, its own reason
+        jmp  f3_sb
+f3_sbad: ldd r23, m_span2                ; "<mnemonic> rA, rB, rC: the second register names a pair ..."
+f3_sb:  mov  r20, r9
+        mov  r21, r10
+        mov  r22, r0
+        call e_begin
+        mov  r1, r62
+        li   r2, 0
+        mov  r3, r11
+        call e_ref
+        ldd  r1, m_spanr
+        call e_lit
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_commar
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        ldd  r1, m_commar
+        call e_lit
+        mov  r1, r22
+        call e_dec
+        mov  r1, r23
+        call e_lit
+        jmp  fail
+
+f_ri:   save r8, r9
+        mov  r8, r1
+        li   r4, 2
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        ldx.8 r16, r40, r1
+        li   r17, 64                    ; '@': a .func's index
+        ne   r16, r16, r17
+        jnz  r16, fri_n
+        addi r1, r1, 1
+        mov  r3, r1
+        sub  r4, r2, r1
+        li   r1, 3
+        mov  r2, r40
+        call sym_find
+        jz   r0, fri_nf
+        mov  r0, r1
+        jmp  fri_f
+fri_n:  call num
+fri_f:  ldc  r16, -131072
+        lt   r17, r0, r16
+        jnz  r17, fri_bad
+        ldc  r16, 131071
+        lt   r17, r16, r0
+        jnz  r17, fri_bad
+        ldc  r16, 262143
+        and  r0, r0, r16
+        li   r16, 14
+        shl  r0, r0, r16
+        li   r16, 8
+        shl  r17, r9, r16
+        or   r1, r8, r17
+        or   r1, r1, r0
+        tail emit
+fri_nf: call op1                        ; the name after the '@'
+        addi r20, r1, 1
+        mov  r21, r2
+        ldd  r1, m_q
+        mov  r2, r20
+        mov  r3, r21
+        ldd  r4, m_notfunc
+        jmp  e_pvs
+fri_bad: ldd r1, m_imm
+        mov  r2, r0
+        ldd  r3, m_imm18
+        jmp  e_pds
+
+f_rri:  save r8, r10
+        mov  r8, r1
+        li   r4, 3
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call reg
+        mov  r10, r0
+        call op2
+        call num
+        li   r16, -2048
+        lt   r17, r0, r16
+        jnz  r17, fr2_bad
+        li   r16, 2047
+        lt   r17, r16, r0
+        jnz  r17, fr2_bad
+        li   r16, 4095
+        and  r0, r0, r16
+fr2_w:  li   r16, 20
+        shl  r17, r0, r16
+        li   r16, 14
+        shl  r18, r10, r16
+        or   r17, r17, r18
+        li   r16, 8
+        shl  r18, r9, r16
+        or   r17, r17, r18
+        or   r1, r8, r17
+        tail emit
+fr2_bad: ldd r1, m_imm
+        mov  r2, r0
+        ldd  r3, m_imm12
+        jmp  e_pds
+
+f_mem:  save r8, r10
+        mov  r8, r1
+        li   r4, 3
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call reg
+        mov  r10, r0
+        call op2
+        call num
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, fm_bad
+        li   r16, 4095
+        lt   r17, r16, r0
+        jz   r17, fr2_w
+fm_bad: ldd  r1, m_memoff
+        mov  r2, r0
+        ldd  r3, m_memoff2
+        jmp  e_pds
+
+f_target:
+        save r8, r8
+        mov  r8, r1
+        li   r4, 1
+        call arity
+        call op0
+        call target
+        li   r16, 14
+        shl  r0, r0, r16
+        or   r1, r8, r0
+        tail emit
+
+f_rtarget:
+        save r8, r9
+        mov  r8, r1
+        li   r4, 2
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call target
+        li   r16, 14
+        shl  r0, r0, r16
+        li   r16, 8
+        shl  r17, r9, r16
+        or   r1, r8, r17
+        or   r1, r1, r0
+        tail emit
+
+f_const: save r8, r9
+        mov  r8, r1
+        li   r4, 2
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        call num
+        mov  r1, r0
+        call intern
+        li   r16, 14
+        shl  r0, r0, r16
+        li   r16, 8
+        shl  r17, r9, r16
+        or   r1, r8, r17
+        or   r1, r1, r0
+        tail emit
+
+f_imm:  save r8, r8
+        mov  r8, r1
+        li   r4, 1
+        call arity
+        call op0
+        call num
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, fim_bad
+        ldc  r16, 262143
+        lt   r17, r16, r0
+        jnz  r17, fim_bad
+        li   r16, 14
+        shl  r0, r0, r16
+        or   r1, r8, r0
+        tail emit
+fim_bad: ldd r1, m_code
+        mov  r2, r0
+        ldd  r3, m_code2
+        jmp  e_pds
+
+f_data: save r8, r11
+        mov  r8, r1
+        li   r4, 2
+        call arity
+        call op0
+        call reg
+        mov  r9, r0
+        call op1
+        mov  r10, r1
+        mov  r11, r2
+        ldx.8 r16, r40, r1
+        and  r16, r16, r39
+        addi r16, r16, 256
+        ldx.8 r16, r35, r16
+        jz   r16, fd_num
+        li   r1, 2                      ; an item's name
+        mov  r2, r40
+        mov  r3, r10
+        sub  r4, r11, r10
+        call sym_find
+        jz   r0, fd_unk
+        mov  r0, r1
+        jmp  fd_w
+fd_num: call num                        ; or its index
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, fd_out
+        lt   r17, r0, r61
+        jz   r17, fd_out
+fd_w:   li   r16, 14
+        shl  r0, r0, r16
+        li   r16, 8
+        shl  r17, r9, r16
+        or   r1, r8, r17
+        or   r1, r1, r0
+        tail emit
+fd_unk: ldd  r1, m_unkdat
+        mov  r2, r10
+        mov  r3, r11
+        ldd  r4, m_q
+        jmp  e_pvs
+fd_out: mov  r20, r0
+        call e_begin
+        ldd  r1, m_dindex
+        call e_lit
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_outside
+        call e_lit
+        mov  r1, r61
+        call e_dec
+        ldd  r1, m_items
+        call e_lit
+        jmp  fail
+
+; target: r1, r2 a branch's operand -> r0 its 18-bit field: asm.c's parse_target, then rel_target (relative to PC).
+target: save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        ldx.8 r16, r40, r1
+        and  r16, r16, r39
+        addi r16, r16, 256
+        ldx.8 r16, r35, r16
+        jz   r16, tg_num
+        li   r1, 1
+        mov  r2, r40
+        mov  r3, r8
+        sub  r4, r9, r8
+        call sym_find
+        jz   r0, tg_unk
+        mov  r0, r1
+        jmp  tg_rel
+tg_num: mov  r1, r8
+        mov  r2, r9
+        call num
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, tg_out
+        ldc  r16, 16777216
+        lt   r17, r0, r16
+        jz   r17, tg_out
+tg_rel: sub  r16, r0, r44
+        ldc  r17, -131072
+        lt   r18, r16, r17
+        jnz  r18, tg_far
+        ldc  r17, 131071
+        lt   r18, r17, r16
+        jnz  r18, tg_far
+        ldc  r17, 262143
+        and  r0, r16, r17
+        ret
+tg_unk: ldd  r1, m_unklab
+        mov  r2, r8
+        mov  r3, r9
+        ldd  r4, m_q
+        jmp  e_pvs
+tg_out: ldd  r1, m_tgt
+        mov  r2, r0
+        ldd  r3, m_tgt2
+        jmp  e_pds
+tg_far: mov  r20, r0
+        mov  r21, r16
+        call e_begin
+        ldd  r1, m_tgt
+        call e_lit
+        mov  r1, r20
+        call e_dec
+        ldd  r1, m_is
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        ldd  r1, m_far
+        call e_lit
+        jmp  fail
+
+; intern: r1 a constant -> r0 its index in the pool (asm.c's intern_const: one entry a value, in first-use order).
+intern: save r8, r8
+        mov  r8, r1
+        st.64 r62, r1, 32               ; the key: the value's 8 bytes, MB at 32
+        li   r1, 7
+        mov  r2, r62
+        li   r3, 32
+        li   r4, 8
+        call sym_find
+        jz   r0, in_new
+        mov  r0, r1
+        ret
+in_new: ldc  r16, 262144
+        lt   r17, r57, r16
+        jz   r17, in_full
+        li   r1, 7
+        mov  r2, r62
+        li   r3, 32
+        li   r4, 8
+        mov  r5, r57
+        call sym_insert
+        mov  r1, r56
+        shl  r2, r57, r38
+        call ca_at
+        stx.64 r0, r8, r1
+        mov  r0, r57
+        addi r57, r57, 1
+        ret
+in_full: ldd r1, m_cstfull
+        jmp  e_p

@@ -1,0 +1,10 @@
+; copy: one byte past the source's span traps span (9) at the copy, whose destination is fine.
+.mem 4096
+        li   r1, 16
+        alloc.arena r2, r1              ; source, 16 bytes
+        alloc.arena r4, r1              ; destination, 16 bytes
+        li   r3, 9                      ; source offset 9: 9 + 8 = 17 > 16
+        li   r5, 0
+        li   r6, 8
+        copy r4, r2, r6                 ; pc 6
+        halt

@@ -1,0 +1,11 @@
+; a `ret` with an empty call stack ends the run, as `halt` does, and first puts back what frame 0 saved: the
+; host that entered is that frame's caller.
+        li   r8, 5                 ; pc 0
+        call f                     ; pc 1: an ordinary ret still returns here
+        li   r1, 1                 ; pc 2
+        save r8, r8                ; pc 3: frame 0 keeps r8 = 5
+        li   r8, 9                 ; pc 4
+        li   r0, 42                ; pc 5
+        ret                        ; pc 6: r8 back to 5, and the run ends here
+f:      li   r2, 7                 ; pc 7
+        ret                        ; pc 8

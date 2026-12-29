@@ -1,0 +1,5 @@
+; an arbitrary integer used as a reference: len is 0, so every access traps
+.mem 4096
+    li r1, 100
+    ld.64 r2, r1, 0
+    halt

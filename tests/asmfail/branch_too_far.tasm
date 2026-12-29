@@ -1,0 +1,3 @@
+; a branch reaches 131,071 words either way; 200,000 is past that.
+        jmp 200000
+        halt

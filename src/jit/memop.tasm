@@ -1,0 +1,429 @@
+; ---- stage 3's handlers: checked memory at every width, unhoisted (jit_emit.c, jit_mem.c) -----------
+; JIT_NCACHE=0: no reference is cached, so every access runs the whole check: the region (whose failure may take the
+; lent detour, x64.tasm's trap_exits), the span, the generation and the epoch, then the access through r9. A store
+; loads its value after the checks, so a trapping store writes nothing. KIND's byte is the width.
+
+k_ld:   ldx.8 r30, r57, r24             ; ld.N rA, rB, off
+        mov  r1, r28
+        call slot1
+        jz   r0, k_ld0
+        li   r16, 8
+        eq   r16, r30, r16
+        jnz  r16, k_ldh
+k_ld0:  mov  r1, r28
+        call ld_a
+        call kimm
+        mov  r1, r30
+        li   r2, 0
+        li   r3, 0
+        mov  r4, r26
+        mov  r5, r61
+        call emit_deref_s
+        mov  r1, r30
+        call x9ld
+        mov  r1, r27
+        jmp  st_a
+k_st:   ldx.8 r30, r57, r24             ; st.N rA, rB, off
+        mov  r1, r27
+        call slot1
+        jz   r0, k_st0
+        li   r16, 8
+        eq   r16, r30, r16
+        jnz  r16, k_sth
+k_st0:  mov  r1, r27
+        call ld_a
+        call kimm
+        mov  r1, r30
+        li   r2, 1
+        li   r3, 0
+        mov  r4, r26
+        mov  r5, r61
+        call emit_deref_s
+        mov  r1, r28
+        call ld_a
+        mov  r1, r30
+        jmp  kstw
+k_ldx:  ldx.8 r30, r57, r24             ; ldx.N rA, rB, rC
+        mov  r1, r28
+        call slot1
+        jnz  r0, k_ldxh
+        call kidx
+        mov  r1, r28
+        call ld_a
+        call kxb
+        mov  r1, r30
+        li   r2, 0
+        li   r3, 1
+        mov  r4, r26
+        mov  r5, r61
+        call emit_deref_s
+        mov  r1, r30
+        call x9ld
+        mov  r1, r27
+        jmp  st_a
+k_stx:  ldx.8 r30, r57, r24             ; stx.N rA, rB, rC
+        mov  r1, r27
+        call slot1
+        jnz  r0, k_stxh
+        call kidx
+        mov  r1, r27
+        call ld_a
+        call kxb
+        mov  r1, r30
+        li   r2, 1
+        li   r3, 1
+        mov  r4, r26
+        mov  r5, r61
+        call emit_deref_s
+        mov  r1, r28
+        call ld_a
+        mov  r1, r30
+        jmp  kstw
+
+; stage 7: through a slot (guard.tasm). ld.64 and st.64 a single addressed mov; ldx and stx the bound against the
+; length, then one
+k_ldh:  addi r31, r0, -1
+        li   r1, 0x8B49
+        mov  r2, r31
+        call kdisp
+        call cmem
+        mov  r1, r27
+        jmp  st_a
+k_sth:  addi r31, r0, -1
+        mov  r1, r28
+        call ld_a
+        li   r1, 0x8949
+        mov  r2, r31
+        call kdisp
+        jmp  cmem
+k_ldxh: addi r31, r0, -1
+        mov  r1, r28
+        call xbh
+        li   r1, 0
+        mov  r2, r30
+        mov  r3, r31
+        call cxop
+        mov  r1, r27
+        jmp  st_a
+k_stxh: addi r31, r0, -1
+        mov  r1, r27
+        call xbh
+        mov  r1, r28
+        call ld_a
+        li   r1, 1
+        mov  r2, r30
+        mov  r3, r31
+        jmp  cxop
+; kdisp: -> r3 the word's 12-bit unsigned offset
+kdisp:  li   r16, 20
+        shr  r3, r25, r16
+        li   r16, 4095
+        and  r3, r3, r16
+        ret
+
+; kimm: mov r11d, the 12-bit unsigned offset (41 BB imm32)
+kimm:   li   r1, 0xBB41
+        li   r2, 2
+        call ebn
+        li   r16, 20
+        shr  r1, r25, r16
+        li   r16, 4095
+        and  r1, r1, r16
+        jmp  e32
+; kidx: mov r11, rC (4C 8B 9B disp32)
+kidx:   li   r1, 11
+        mov  r2, r29
+        jmp  ldr
+; kxb: emit_xbound at this word's width, pc and steps
+kxb:    mov  r1, r30
+        mov  r2, r26
+        mov  r3, r61
+        jmp  emit_xbound
+
+; emit_deref_s: r1 width, r2 write, r3 spanned (emit_xbound ran: r8 holds the length), r4 pc, r5 steps.
+; In: rax the reference, r11 the offset. Out: r9 the address.
+emit_deref_s: save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        mov  r12, r5
+        ldc  r1, 0xC28941               ; mov r10d, eax
+        li   r2, 3
+        call ebn
+        jnz  r10, ed_1
+        ldd  r1, t_len
+        call ebi
+ed_1:   ldd  r1, t_region               ; the region: a forged reference bounded by real memory
+        call ebi
+        li   r1, 0x86
+        addi r2, r9, 1                  ; span, marked lent: 1 read, 2 write
+        li   r16, 8
+        shl  r2, r2, r16
+        addi r2, r2, 9
+        mov  r3, r11
+        mov  r4, r12
+        call check_or_trap
+        jnz  r10, ed_2
+        ldc  r1, 0xC18349D9894D         ; the span: mov r9, r11; add r9, width; cmp r9, r8
+        li   r2, 6
+        call ebn
+        mov  r1, r8
+        call e8
+        ldc  r1, 0xC1394D
+        li   r2, 3
+        call ebn
+        li   r1, 0x86
+        li   r2, 9                      ; span
+        mov  r3, r11
+        mov  r4, r12
+        call check_or_trap
+ed_2:   ldd  r1, t_hdr                  ; the header; the generation
+        call ebi
+        li   r1, 0x84
+        li   r2, 10                     ; gen
+        mov  r3, r11
+        mov  r4, r12
+        call check_or_trap
+        ldd  r1, t_epoch                ; the epoch, by disc
+        call ebi
+        li   r1, 0x84
+        li   r2, 11                     ; epoch
+        mov  r3, r11
+        mov  r4, r12
+        call check_or_trap
+        ldc  r1, 0xD9014DD1014D         ; add r9, r10; add r9, r11
+        li   r2, 6
+        call ebn
+        ret
+
+; emit_xbound: r1 width, r2 pc, r3 steps. k <= len, and len - k >= width (jit_mem.c)
+emit_xbound: save r8, r10
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        ldd  r1, t_len
+        call ebi
+        ldc  r1, 0xC3394D               ; cmp r11, r8
+        li   r2, 3
+        call ebn
+        li   r1, 0x86
+        li   r2, 9
+        mov  r3, r9
+        mov  r4, r10
+        call check_or_trap
+        ldc  r1, 0xD9294DC1894D         ; mov r9, r8; sub r9, r11; cmp r9, width
+        li   r2, 6
+        call ebn
+        ldc  r1, 0xF98349
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        call e8
+        li   r1, 0x83                   ; ctl:XBOUND
+        li   r2, 9
+        mov  r3, r9
+        mov  r4, r10
+        call check_or_trap
+        ret
+
+; x9ld: r1 a width -> rax = [r9], sign-extended.  x9st: r1 a width -> [r9] = rax's low bytes
+x9ld:  li   r2, 4
+        ldc  r16, 0x01BE0F49            ; ctl:NARROW
+        li   r17, 1
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        ldc  r16, 0x01BF0F49
+        li   r17, 2
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        li   r2, 3
+        ldc  r16, 0x016349
+        li   r17, 4
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        ldc  r16, 0x018B49
+x9go:  mov  r1, r16
+        jmp  ebn
+x9st:  li   r2, 3
+        ldc  r16, 0x018841
+        li   r17, 1
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        li   r2, 4
+        ldc  r16, 0x01894166
+        li   r17, 2
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        li   r2, 3
+        ldc  r16, 0x018941
+        li   r17, 4
+        eq   r17, r1, r17
+        jnz  r17, x9go
+        ldc  r16, 0x018949
+        jmp  x9go
+
+.data t_len                     ; mov r8, rax; shr r8, 32; movzx r8d, r8w: the length
+.byte 0x49, 0x89, 0xC0, 0x49, 0xC1, 0xE8, 0x20, 0x45, 0x0F, 0xB7, 0xC0
+.data t_region                  ; lea r9d,[r10-8]; add r9, r8; cmp r9,[rdi+limit]
+.byte 0x45, 0x8D, 0x4A, 0xF8, 0x4D, 0x01, 0xC1, 0x4C, 0x3B, 0x4F, 0x08
+.data t_hdr                     ; mov r9,[rdi+mem]; mov r8,[r9+r10-8]; mov rdx, rax; shr rdx, 48; cmp dx, r8w
+.byte 0x4C, 0x8B, 0x4F, 0x00, 0x4F, 0x8B, 0x44, 0x11, 0xF8, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x30
+.byte 0x66, 0x44, 0x39, 0xC2
+.data t_epoch                   ; mov ecx, r8d; shr ecx, 16; mov rdx, r8; shr rdx, 48; and edx, 1; cmp ecx,[rdi+rdx*4+16]
+.byte 0x44, 0x89, 0xC1, 0xC1, 0xE9, 0x10, 0x4C, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x30, 0x83, 0xE2, 0x01
+.byte 0x3B, 0x4C, 0x97, 0x10
+
+; ---- stage 4: copy (jit_emit.c), its references checked as emit_copy_ref ----------------------------
+; khead counts the block before it and begins a new one at 1; a copy longer than the budget's rest goes to the
+; interpreter at its pc (a COLD). Then the source and destination, checked; the bytes, by rep movsb (backwards when
+; the destination overlaps above); ceil(n / 64) extra steps. No store check: no reference is cached.
+k_copy: mov  r1, r29                    ; n in rC
+        ldd  r2, t_cp1
+        call khead
+        mov  r1, r28                    ; the source: r9
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r28, 1
+        call ld_to
+        li   r1, 0
+        call copy_ref
+        mov  r1, r27                    ; the destination: rax
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref
+        ldd  r1, t_cp2
+        call ebi
+        jmp  kcchk
+
+; khead: r1 the guest register holding n, r2 the item that computes its extra steps (r8) and starts r10 = r8 + r15.
+; The block before this word is counted and a new one begins at 1; then rdx = n, and the budget's test for the rest
+; of the block: past it, the interpreter runs the word (a COLD at its pc). copy's head, and the span instructions'.
+khead:  save r8, r10
+        mov  r8, r1
+        mov  r9, r2
+        addi r10, r26, 1                ; the rest of the block: to the next door or the region's end
+kh_n:   lt   r16, r10, r60
+        jz   r16, kh_d
+        mov  r1, r48
+        mov  r2, r10
+        call get8
+        jnz  r0, kh_d
+        addi r10, r10, 1
+        jmp  kh_n
+kh_d:   sub  r10, r10, r26
+        addi r1, r61, -1
+        call add_steps
+        li   r61, 1
+        ldc  r1, 0x938B48               ; mov rdx, n
+        mov  r2, r8
+        call ld_to
+        mov  r1, r9
+        call ebi
+        mov  r1, r10
+        addi r1, r1, 0                  ; ctl:COPYREST
+        call e32
+        ldc  r1, 0x8F0FD2854D           ; test r10, r10; jg: the interpreter
+        li   r2, 5
+        call ebn
+        mov  r1, r44
+        mov  r2, r26
+        call cold_add
+        li   r1, 0
+        call e32
+        ret
+
+; ld_to: r1 the move's three bytes (REX, 8B, ModRM with [rbx+disp32]), r2 a guest register
+; (stage 11: inside an allocated loop, from the guest register's machine register when it has one)
+ld_to:  ld.64 r16, r62, 2176
+        jnz  r16, xlt_m
+        li   r16, 27
+        shl  r16, r2, r16
+        or   r1, r1, r16
+        li   r2, 7
+        jmp  ebn
+xlt_m:  li   r16, 16                    ; the destination: ModRM's reg, and REX.R
+        shr  r16, r1, r16
+        li   r17, 3
+        shr  r16, r16, r17
+        li   r17, 7
+        and  r16, r16, r17
+        li   r17, 4
+        and  r17, r1, r17
+        add  r17, r17, r17
+        or   r1, r16, r17
+        jmp  ldr
+
+; copy_ref: r1 1 for the destination (its address in rax), 0 for the source (in r9), 2 a read into rax. In: rax the reference, r11 k,
+; rdx n. ldx's two compares at width n, then the region (copy's lent detour), the generation and the epoch.
+copy_ref: save r8, r8
+        mov  r8, r1
+        ldd  r1, t_cr1
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldd  r1, t_cr2
+        li   r2, 0x83
+        li   r3, 9
+        call ec
+        ldd  r1, t_cr3
+        li   r2, 0x86
+        li   r3, 0x509                  ; span, lent: copy's, a read
+        li   r16, 1
+        eq   r16, r8, r16
+        jz   r16, cr_1
+        li   r3, 0x609                  ; a write
+cr_1:   call ec
+        ldd  r1, t_cr4
+        li   r2, 0x84
+        li   r3, 10
+        call ec
+        ldd  r1, t_cr5
+        li   r2, 0x84
+        li   r3, 11
+        call ec
+        ldd  r1, t_cr6
+        jz   r8, cr_2
+        ldd  r1, t_cr7
+cr_2:   call ebi
+        ret
+
+; ec: r1 an item, r2 the condition to go on, r3 the trap code: the item's bytes, then a check at this word
+ec:     save r8, r9
+        mov  r8, r2
+        mov  r9, r3
+        call ebi
+        mov  r1, r8
+        mov  r2, r9
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ret
+
+.data t_cp1                     ; r8 = (n + 63) >> 6; r10 = r8 + r15 + (imm32: the rest)
+.byte 0x49, 0x89, 0xD0, 0x49, 0x83, 0xC0, 0x3F, 0x49, 0xC1, 0xE8, 0x06, 0x4D, 0x89, 0xC2, 0x4D, 0x01, 0xFA
+.byte 0x49, 0x81, 0xC2
+.data t_cp2                     ; the move, forwards or (overlapping above) backwards; then ceil(n / 64) steps
+.byte 0x49, 0x89, 0xF8, 0x49, 0x89, 0xF2, 0x48, 0x89, 0xD1, 0x48, 0x89, 0xC7, 0x4C, 0x29, 0xCF, 0x48, 0x39, 0xD7
+.byte 0x72, 0x0A, 0x48, 0x89, 0xC7, 0x4C, 0x89, 0xCE, 0xF3, 0xA4, 0xEB, 0x0E, 0x49, 0x8D, 0x74, 0x11, 0xFF, 0x48
+.byte 0x8D, 0x7C, 0x10, 0xFF, 0xFD, 0xF3, 0xA4, 0xFC, 0x4C, 0x89, 0xC7, 0x4C, 0x89, 0xD6, 0x49, 0x89, 0xD0, 0x49
+.byte 0x83, 0xC0, 0x3F, 0x49, 0xC1, 0xE8, 0x06, 0x4D, 0x01, 0xC7
+.data t_cr1                     ; rcx = len; cmp r11, rcx
+.byte 0x48, 0x89, 0xC1, 0x48, 0xC1, 0xE9, 0x20, 0x0F, 0xB7, 0xC9, 0x49, 0x39, 0xCB
+.data t_cr2                     ; r8 = len - k; cmp r8, rdx
+.byte 0x49, 0x89, 0xC8, 0x4D, 0x29, 0xD8, 0x49, 0x39, 0xD0
+.data t_cr3                     ; r10d = off; r8 = (u32)(off - 8) + len; cmp r8,[rdi+limit]
+.byte 0x41, 0x89, 0xC2, 0x45, 0x8D, 0x42, 0xF8, 0x49, 0x01, 0xC8, 0x4C, 0x3B, 0x47, 0x08
+.data t_cr4                     ; the header; cmp the generations
+.byte 0x4C, 0x8B, 0x47, 0x00, 0x4F, 0x8B, 0x44, 0x10, 0xF8, 0x48, 0x89, 0xC1, 0x48, 0xC1, 0xE9, 0x30, 0x66, 0x44
+.byte 0x39, 0xC1
+.data t_cr5                     ; eax = disc; ecx = the header's epoch; cmp ecx,[rdi+rax*4+16]
+.byte 0x4C, 0x89, 0xC0, 0x48, 0xC1, 0xE8, 0x30, 0x83, 0xE0, 0x01, 0x4C, 0x89, 0xC1, 0x48, 0xC1, 0xE9, 0x10, 0x0F
+.byte 0xB7, 0xC9, 0x3B, 0x4C, 0x87, 0x10
+.data t_cr6                     ; r9 = memory + off + k
+.byte 0x4C, 0x8B, 0x4F, 0x00, 0x4D, 0x01, 0xD1, 0x4D, 0x01, 0xD9
+.data t_cr7                     ; rax = memory + off + k
+.byte 0x48, 0x8B, 0x47, 0x00, 0x4C, 0x01, 0xD0, 0x4C, 0x01, 0xD8

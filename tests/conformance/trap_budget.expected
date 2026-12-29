@@ -1,0 +1,3 @@
+trap 7 step-budget
+pc 0
+steps 100

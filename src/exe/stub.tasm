@@ -1,0 +1,66 @@
+; src/exe/stub.tasm: the machine code at a Trine executable's entry, written by pe.tasm's ptext.
+; The code is tools/exegen/stub.s (Windows) or stub_linux.s, assembled into st_tpl (src/exe/stubbin.tasm) and st_tple
+; (stubelf.tasm), generated; this writes one and
+; then the table it reads, from the layout bmain.tasm and pe.tasm keep (b_g in r15, b_p in r33, b_k in r34).
+
+; stub: at r42 (.text's start): the code's bytes, then its table, 8 bytes a word, in stub.s's order.
+stub:   ldd  r8, st_tpl
+        ld.64 r16, r15, 120             ; Linux's (stubelf.tasm)
+        li   r17, 8
+        and  r16, r16, r17
+        jz   r16, sb_0
+        ldd  r8, st_tple
+sb_0:   rlen r9, r8
+        li   r10, 0
+sb_l:   lt   r17, r10, r9
+        jz   r17, st_t
+        ldx.8 r1, r8, r10
+        li   r16, 255
+        and  r1, r1, r16
+        li   r2, 1
+        call ob
+        addi r10, r10, 1
+        jmp  sb_l
+st_t:   ldc  r13, 0x140000000
+        ld.64 r1, r15, 40               ; t_data: .data's address
+        add  r1, r1, r13
+        call st_q
+        ld.64 r1, r33, 48               ; t_pnmem
+        call st_q
+        mov  r14, r33                   ; t_pcur, t_ppool, t_pn
+        call st_pool
+        mov  r14, r34                   ; t_kcur, t_kpool, t_kn
+        call st_pool
+        ld.64 r1, r34, 40               ; t_kentry, t_pentry
+        call st_q
+        ld.64 r1, r33, 40
+        call st_q
+        mov  r14, r33                   ; t_pent, t_pcode
+        call st_code
+        mov  r14, r34                   ; t_kent, t_kcode
+        call st_code
+        ld.64 r1, r34, 144              ; t_kst: k_st's offset in K's memory (its second item)
+        li   r2, 1
+        call ch_get64
+        ldc  r16, 0xFFFFFFFF
+        and  r1, r0, r16
+st_q:   li   r2, 8
+        jmp  ob
+; st_pool: r14 a record: its pool's cursor, its initial bytes' address, their count.
+st_pool:
+        ld.64 r1, r14, 136
+        call st_q
+        ld.64 r1, r14, 184
+        add  r1, r1, r13
+        call st_q
+        ld.64 r1, r14, 192
+        jmp  st_q
+; st_code: r14 a record: its entry table's address, and its code's less 1.
+st_code:
+        ld.64 r1, r14, 168
+        add  r1, r1, r13
+        call st_q
+        ld.64 r1, r14, 152
+        add  r1, r1, r13
+        addi r1, r1, -1
+        jmp  st_q

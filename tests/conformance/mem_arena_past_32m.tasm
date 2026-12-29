@@ -1,0 +1,29 @@
+; the arena grows past the old 32 MiB ceiling. 640 objects of 65,528 bytes, about 40 MiB,
+; each stamped at its first and last 8 bytes with its number; then the first, the 512th and the last are read back.
+.mem 67108864
+start:
+        li   r20, 65528
+        li   r21, 0                     ; the object's number
+        li   r22, 640
+        li   r23, 65520
+lp:     alloc.arena r2, r20
+        st.64 r2, r21, 0
+        stx.64 r2, r21, r23
+        eq   r24, r21, r0
+        jz   r24, nf
+        mov  r10, r2                    ; the first (r0 is 0)
+nf:     li   r24, 511
+        eq   r24, r21, r24
+        jz   r24, nm
+        mov  r11, r2                    ; the 512th
+nm:     addi r21, r21, 1
+        lt   r24, r21, r22
+        jnz  r24, lp
+        ld.64 r12, r10, 0
+        ldx.64 r13, r10, r23
+        ld.64 r14, r11, 0
+        ldx.64 r15, r11, r23
+        ld.64 r16, r2, 0                ; the last
+        ldx.64 r17, r2, r23
+        mov  r18, r2                    ; its reference: offset 639 x 65,536 + 8
+        halt

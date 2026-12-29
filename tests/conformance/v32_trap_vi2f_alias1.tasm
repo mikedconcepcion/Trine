@@ -1,0 +1,18 @@
+;;needs float
+; vi2f.i32: a source at bytes 28-43 under a destination at 0-31 traps verb-alias (16).
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 28
+        li   r5, 4
+        li   r6, -1
+        li   r7, 1
+        ldd  r1, s
+        li   r2, 0
+        vi2f.i32 r1, r3, r5
+        halt
+.data s
+        .zero 48
+.data d
+        .zero 32

@@ -1,0 +1,20 @@
+; a loop whose guard fails at every entry. r2 is cached for the loop (a use at pc 9, through r2), but it holds
+; a number, 5, and the use is on a branch never taken (r13 = 0). The loop's pre-header guard fails. The
+; results are the same either way: acc = 0 + 1 + ... + 5 = 15. Steps: 3, 5 before the loop, 6 passes of 5, the
+; halt: 39.
+.mem 4096
+        li   r1, 64
+        alloc.arena r3, r1       ; pc 1
+        alloc.arena r9, r1       ; pc 2: the region starts after it
+        li   r2, 5               ; pc 3: a number
+        li   r4, 0               ; i
+        li   r5, 6               ; n
+        li   r6, 0               ; acc
+        li   r13, 0              ; the use's flag
+loop:   jz   r13, skip           ; pc 8
+        ldx.64 r10, r2, r8       ; pc 9: never run
+skip:   add  r6, r6, r4          ; pc 10
+        addi r4, r4, 1
+        lt   r12, r4, r5
+        jnz  r12, loop           ; pc 13
+        halt                     ; pc 14

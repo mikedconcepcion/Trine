@@ -1,0 +1,14 @@
+; 2,000 tail calls in one frame. If tail pushed a frame, the
+; 1,025th would trap call-depth. sum(n, acc) = acc + n + (n-1) + ... + 1.
+; Steps: 3 + 2,000 x 4 + 3 + 2 = 8,008; r0 = 2000 x 2001 / 2 = 2,001,000.
+        li   r1, 2000            ; n   (argument)
+        li   r2, 0               ; acc (argument)
+        call sum
+        mov  r10, r0
+        halt
+sum:    jnz  r1, more
+        mov  r0, r2
+        ret
+more:   add  r2, r2, r1
+        addi r1, r1, -1
+        tail sum

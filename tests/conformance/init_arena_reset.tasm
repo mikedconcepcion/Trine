@@ -1,0 +1,31 @@
+; `reset` rewinds the arena cursor to 0, so the NEXT allocation sits on the
+; previous epoch's bytes. Without zeroing, this program reads back 0x5A5A...
+; -- data it never wrote, belonging to an object whose every reference is
+; already dead by the epoch check.
+;
+; It was never undefined behaviour and never non-deterministic: the allocator
+; is deterministic, so the stale read gave a defined, reproducible answer. It
+; gave somebody else's data, which is a different problem and the one this
+; closes.
+;
+; A fresh allocation reads as ZERO.
+.mem 4096
+.entry main
+main:
+    li r1, 64
+    alloc.arena r2, r1
+    ldc r3, 6510615555426900570   ; 0x5A5A5A5A5A5A5A5A
+    st.64 r2, r3, 0
+    st.64 r2, r3, 8
+    st.64 r2, r3, 16
+    st.64 r2, r3, 24
+
+    reset                          ; every reference above is now dead
+
+    li r1, 64
+    alloc.arena r4, r1             ; the SAME bytes, a live reference
+    ld.64 r10, r4, 0
+    ld.64 r11, r4, 8
+    ld.64 r12, r4, 16
+    ld.64 r13, r4, 24
+    halt

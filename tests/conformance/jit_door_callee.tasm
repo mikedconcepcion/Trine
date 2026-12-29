@@ -1,0 +1,23 @@
+; the use is inside a same-region callee, one instruction in. The door after `call spoil` reaches
+; `call peek` first and does not check r5; the call checks peek's door inline, by the same rule, finds r5 stale and
+; goes to the interpreter at peek, which traps gen at the load. Under TRINE_JIT_CTL_GUARD_HERE the inline check
+; is skipped and the cached base reads the old object: 7, no trap.
+.mem 65536
+        li   r1, 64
+        alloc.arena r6, r1          ; r6: its epoch ends at the reset
+        reset
+        alloc.arena r5, r1          ; r5: the same offset, the new epoch
+        call body                   ; compiled from here
+        halt
+body:   li   r7, 7
+        st.64 r5, r7, 0             ; r5 is used in the region and never written in it: every door may check it
+        call spoil
+        li   r8, 1                  ; a door: `call peek` comes first
+        call peek
+        ret
+peek:   li   r10, 2
+        ld.64 r9, r5, 0             ; the use: trap gen (an arena object's generation is its epoch)
+        ret
+        reset                       ; never run: ends the region, so spoil's write is outside it
+spoil:  mov  r5, r6                 ; r5 = the stale reference; spoil touches no memory, so r12-r14 survive
+        ret

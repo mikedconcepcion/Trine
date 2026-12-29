@@ -1,0 +1,23 @@
+; narrow dynamic stores truncate and write only their own bytes
+.mem 4096
+    li   r1, 16
+    alloc.arena r2, r1
+    li   r3, -1
+    li   r4, 0
+    stx.64 r2, r3, r4                ; bytes 0..7 = FF x 8
+    li   r5, 4660                    ; 0x1234
+    li   r6, 2
+    stx.8  r2, r5, r6                ; byte 2 = 34 (truncated)
+    li   r7, 85                      ; 0x55
+    li   r8, 5
+    stx.16 r2, r7, r8                ; bytes 5,6 = 55 00 (unaligned)
+    li   r11, -2
+    li   r12, 7
+    stx.8  r2, r11, r12              ; byte 7 = FE (a negative value truncates)
+    ldc  r9, 305419896               ; 0x12345678
+    li   r10, 8
+    stx.32 r2, r9, r10               ; bytes 8..11 = 78 56 34 12; 12..15 stay 0
+    ldx.64 r13, r2, r4               ; FF FF 34 FF FF 55 00 FE -> -144020630089170945
+    ldx.64 r15, r2, r10              ; 78 56 34 12 00 00 00 00 -> 305419896
+    li   r2, 0
+    halt

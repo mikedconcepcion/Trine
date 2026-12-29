@@ -1,0 +1,571 @@
+; src/exe/kpath.tasm: K's path work for files (SPEC 11.9), as host/files.c does it: the
+; path rules (tsh_path_check), UTF-8 to UTF-16 and back (strict, as MultiByteToWideChar and WideCharToMultiByte
+; with their ERR_INVALID flags), the join (tsh_join) and the below-check (tsh_below). Joined after khost.tasm, with
+; kfile.tasm, when a directory is granted. A string is an object and a length. These use r1-r7 and r16-r31 and
+; keep the rest.
+
+.data kp_con
+.ascii "con"
+.data kp_prn
+.ascii "prn"
+.data kp_aux
+.ascii "aux"
+.data kp_nul
+.ascii "nul"
+.data kp_com
+.ascii "com"
+.data kp_lpt
+.ascii "lpt"
+.data kp_conin
+.ascii "conin$"
+.data kp_clock
+.ascii "clock$"
+.data kp_conout
+.ascii "conout$"
+
+kpchk:  mov  r20, r1
+        mov  r21, r2
+        jz   r21, kpc_b
+        li   r16, 1024
+        lt   r17, r16, r21
+        jnz  r17, kpc_b
+        ld.8 r16, r20, 0
+        li   r17, 47
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r22, 0                     ; a component's start
+        li   r23, 0
+kpu_l:  lt   r17, r23, r21              ; UTF-8 first: one character from r23
+        jz   r17, kpu_e
+        ldx.8 r16, r20, r23
+        li   r17, 255
+        and  r16, r16, r17
+        addi r23, r23, 1
+        li   r17, 128
+        lt   r17, r16, r17
+        jnz  r17, kpu_l
+        li   r26, 128                   ; what the next byte may be, at least
+        li   r27, 191                   ; and at most
+        li   r17, 194
+        lt   r17, r16, r17
+        jnz  r17, kpc_b                 ; a continuation byte first, or 0xC0, 0xC1
+        li   r24, 1                     ; the bytes to follow
+        li   r17, 224
+        lt   r17, r16, r17
+        jnz  r17, kpu_m
+        li   r24, 2
+        li   r17, 224
+        ne   r17, r16, r17
+        jnz  r17, kpu_a
+        li   r26, 160                   ; after E0: no overlong form
+kpu_a:  li   r17, 237
+        ne   r17, r16, r17
+        jnz  r17, kpu_b
+        li   r27, 159                   ; after ED: no surrogate
+kpu_b:  li   r17, 240
+        lt   r17, r16, r17
+        jnz  r17, kpu_m
+        li   r24, 3
+        li   r17, 240
+        ne   r17, r16, r17
+        jnz  r17, kpu_c
+        li   r26, 144                   ; after F0: no overlong form
+kpu_c:  li   r17, 244
+        ne   r17, r16, r17
+        jnz  r17, kpu_d
+        li   r27, 143                   ; after F4: nothing above U+10FFFF
+kpu_d:  li   r17, 244
+        lt   r17, r17, r16
+        jnz  r17, kpc_b                 ; 0xF5 to 0xFF
+kpu_m:  lt   r17, r23, r21
+        jz   r17, kpc_b                 ; cut short
+        ldx.8 r16, r20, r23
+        li   r17, 255
+        and  r16, r16, r17
+        lt   r17, r16, r26
+        jnz  r17, kpc_b
+        lt   r17, r27, r16
+        jnz  r17, kpc_b
+        addi r23, r23, 1
+        li   r26, 128
+        li   r27, 191
+        addi r24, r24, -1
+        jnz  r24, kpu_m
+        jmp  kpu_l
+kpu_e:  li   r23, 0
+kpc_l:  lt   r17, r23, r21
+        jz   r17, kpc_c
+        ldx.8 r16, r20, r23
+        li   r17, 255
+        and  r16, r16, r17
+        li   r17, 47
+        eq   r17, r16, r17
+        jnz  r17, kpc_c
+        li   r17, 32
+        lt   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 92
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 58
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 34                    ; " and the five below: not in a Windows name
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 42                    ; ctl:KNAMES
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 60
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 62
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 63
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 124
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        addi r23, r23, 1
+        jmp  kpc_l
+kpc_c:  sub  r24, r23, r22              ; the component r22 to r23
+        jz   r24, kpc_b
+        li   r16, 255
+        lt   r17, r16, r24
+        jnz  r17, kpc_b
+        ldx.8 r25, r20, r22
+        li   r16, 46
+        ne   r17, r25, r16
+        jnz  r17, kpc_d
+        li   r16, 1
+        eq   r17, r24, r16
+        jnz  r17, kpc_b
+        li   r16, 2
+        ne   r17, r24, r16
+        jnz  r17, kpc_d
+        addi r16, r22, 1
+        ldx.8 r16, r20, r16
+        li   r17, 46
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+kpc_d:  addi r16, r23, -1               ; its last byte
+        ldx.8 r16, r20, r16
+        li   r17, 46
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        li   r17, 32
+        eq   r17, r16, r17
+        jnz  r17, kpc_b
+        call kpdev
+        jnz  r17, kpc_b
+        eq   r17, r23, r21
+        jnz  r17, kpc_0
+        addi r23, r23, 1
+        mov  r22, r23
+        jmp  kpc_l
+kpc_0:  li   r0, 0
+        ret
+kpc_b:  li   r0, -3
+        ret
+
+kpdev:  li   r25, 0
+kpv_s:  lt   r17, r25, r24
+        jz   r17, kpv_t
+        add  r16, r22, r25
+        ldx.8 r16, r20, r16
+        li   r17, 46
+        eq   r17, r16, r17
+        jnz  r17, kpv_t
+        addi r25, r25, 1
+        jmp  kpv_s
+kpv_t:  jz   r25, kpv_n
+        add  r16, r22, r25
+        addi r16, r16, -1
+        ldx.8 r16, r20, r16
+        li   r17, 32
+        ne   r17, r16, r17
+        jnz  r17, kpv_u
+        addi r25, r25, -1
+        jmp  kpv_t
+kpv_u:  li   r29, 0                     ; COM or LPT, with 4 or more bytes
+        li   r16, 4
+        lt   r17, r25, r16
+        jnz  r17, kpv_3
+        ldd  r26, kp_com
+        call kpieq
+        mov  r29, r17
+        jnz  r29, kpv_3
+        ldd  r26, kp_lpt
+        call kpieq
+        mov  r29, r17
+kpv_3:  li   r16, 3
+        ne   r17, r25, r16
+        jnz  r17, kpv_4
+        ldd  r26, kp_con
+        call kpieq
+        jnz  r17, kpv_y
+        ldd  r26, kp_prn
+        call kpieq
+        jnz  r17, kpv_y
+        ldd  r26, kp_aux
+        call kpieq
+        jnz  r17, kpv_y
+        ldd  r26, kp_nul
+        jmp  kpieq
+kpv_4:  addi r30, r22, 3                ; the byte after COM or LPT
+        ldx.8 r30, r20, r30
+        li   r16, 255
+        and  r30, r30, r16
+        li   r16, 4
+        ne   r17, r25, r16
+        jnz  r17, kpv_5
+        jz   r29, kpv_n
+        li   r16, 48
+        lt   r17, r30, r16
+        jnz  r17, kpv_n
+        li   r16, 57
+        lt   r17, r16, r30
+        jnz  r17, kpv_n
+        jmp  kpv_y
+kpv_5:  li   r16, 5
+        ne   r17, r25, r16
+        jnz  r17, kpv_6
+        jz   r29, kpv_n
+        li   r16, 194
+        ne   r17, r30, r16
+        jnz  r17, kpv_n
+        addi r30, r22, 4
+        ldx.8 r30, r20, r30
+        li   r16, 255
+        and  r30, r30, r16
+        li   r16, 185
+        eq   r17, r30, r16
+        jnz  r17, kpv_y
+        li   r16, 178
+        eq   r17, r30, r16
+        jnz  r17, kpv_y
+        li   r16, 179
+        eq   r17, r30, r16
+        ret
+kpv_6:  li   r16, 6
+        ne   r17, r25, r16
+        jnz  r17, kpv_7
+        ldd  r26, kp_conin
+        call kpieq
+        jnz  r17, kpv_y
+        ldd  r26, kp_clock
+        jmp  kpieq
+kpv_7:  li   r16, 7
+        ne   r17, r25, r16
+        jnz  r17, kpv_n
+        ldd  r26, kp_conout
+        jmp  kpieq
+kpv_y:  li   r17, 1
+        ret
+kpv_n:  li   r17, 0
+        ret
+
+; kpieq: r17 1 if the path r20 from r22 begins with the item r26 (lowercase), ASCII letters compared case-blind.
+kpieq:  rlen r28, r26
+        li   r27, 0
+kpi_l:  lt   r17, r27, r28
+        jz   r17, kpv_y
+        add  r16, r22, r27
+        ldx.8 r16, r20, r16
+        li   r17, 65
+        lt   r17, r16, r17
+        jnz  r17, kpi_c
+        li   r17, 90
+        lt   r17, r17, r16
+        jnz  r17, kpi_c
+        addi r16, r16, 32
+kpi_c:  ldx.8 r17, r26, r27
+        ne   r17, r16, r17
+        jnz  r17, kpv_n
+        addi r27, r27, 1
+        jmp  kpi_l
+
+; ku16: r1 UTF-8 bytes (an object), r2 their count, r3 an object for UTF-16 -> r0 the units written, a 0 unit
+; after them, or -1 if the bytes are not UTF-8 (overlong forms, surrogates, past U+10FFFF, cut short).
+ku16:   mov  r20, r1
+        mov  r21, r2
+        mov  r22, r3
+        li   r23, 0                     ; read
+        li   r24, 0                     ; written, in bytes
+k16_l:  lt   r17, r23, r21
+        jz   r17, k16_e
+        ldx.8 r25, r20, r23
+        li   r16, 255
+        and  r25, r25, r16
+        li   r16, 128
+        lt   r17, r25, r16
+        jz   r17, k16_2
+        mov  r26, r25
+        addi r23, r23, 1
+        jmp  k16_w
+k16_2:  li   r28, 128                   ; the first continuation's range, r28 to r29
+        li   r29, 191
+        li   r16, 194
+        lt   r17, r25, r16
+        jnz  r17, k16_x
+        li   r16, 224
+        lt   r17, r25, r16
+        jz   r17, k16_3
+        li   r16, 31
+        and  r26, r25, r16
+        li   r27, 1
+        jmp  k16_c
+k16_3:  li   r16, 240
+        lt   r17, r25, r16
+        jz   r17, k16_4
+        li   r16, 15
+        and  r26, r25, r16
+        li   r27, 2
+        li   r16, 224
+        eq   r17, r25, r16
+        jz   r17, k16_3d
+        li   r28, 160
+k16_3d: li   r16, 237
+        eq   r17, r25, r16
+        jz   r17, k16_c
+        li   r29, 159
+        jmp  k16_c
+k16_4:  li   r16, 245
+        lt   r17, r25, r16
+        jz   r17, k16_x
+        li   r16, 7
+        and  r26, r25, r16
+        li   r27, 3
+        li   r16, 240
+        eq   r17, r25, r16
+        jz   r17, k16_4d
+        li   r28, 144
+k16_4d: li   r16, 244
+        eq   r17, r25, r16
+        jz   r17, k16_c
+        li   r29, 143
+k16_c:  add  r16, r23, r27              ; r27 continuation bytes follow
+        lt   r17, r16, r21
+        jz   r17, k16_x
+k16_n:  jz   r27, k16_w
+        addi r23, r23, 1
+        ldx.8 r25, r20, r23
+        li   r16, 255
+        and  r25, r25, r16
+        lt   r17, r25, r28
+        jnz  r17, k16_x
+        lt   r17, r29, r25
+        jnz  r17, k16_x
+        li   r16, 6
+        shl  r26, r26, r16
+        li   r16, 63
+        and  r25, r25, r16
+        or   r26, r26, r25
+        li   r28, 128
+        li   r29, 191
+        addi r27, r27, -1
+        jz   r27, k16_d
+        jmp  k16_n
+k16_d:  addi r23, r23, 1
+k16_w:  ldc  r16, 65536
+        lt   r17, r26, r16
+        jz   r17, k16_p
+        stx.16 r22, r26, r24
+        addi r24, r24, 2
+        jmp  k16_l
+k16_p:  sub  r26, r26, r16              ; a pair
+        li   r16, 10
+        shr  r17, r26, r16
+        ldc  r16, 55296
+        or   r17, r17, r16
+        stx.16 r22, r17, r24
+        addi r24, r24, 2
+        li   r16, 1023
+        and  r17, r26, r16
+        ldc  r16, 56320
+        or   r17, r17, r16
+        stx.16 r22, r17, r24
+        addi r24, r24, 2
+        jmp  k16_l
+k16_e:  li   r16, 0
+        stx.16 r22, r16, r24
+        li   r16, 1
+        shr  r0, r24, r16
+        ret
+k16_x:  li   r0, -1
+        ret
+
+; ku8: r1 UTF-16 units (an object), r2 their count, r3 an object for UTF-8 -> r0 the bytes written, a 0 byte after
+; them, or -1 for a surrogate without its pair.
+ku8:    mov  r20, r1
+        mov  r21, r2
+        mov  r22, r3
+        li   r23, 0                     ; units read
+        li   r24, 0                     ; bytes written
+k8_l:   lt   r17, r23, r21
+        jz   r17, k8_e
+        add  r16, r23, r23
+        ldx.16 r25, r20, r16
+        ldc  r16, 65535
+        and  r25, r25, r16
+        addi r23, r23, 1
+        li   r16, 128
+        lt   r17, r25, r16
+        jz   r17, k8_2
+        stx.8 r22, r25, r24
+        addi r24, r24, 1
+        jmp  k8_l
+k8_2:   li   r16, 2048
+        lt   r17, r25, r16
+        jz   r17, k8_3
+        li   r16, 6
+        shr  r17, r25, r16
+        li   r16, 192
+        or   r17, r17, r16
+        stx.8 r22, r17, r24
+        addi r24, r24, 1
+        jmp  k8_t1
+k8_3:   ldc  r16, 55296                 ; D800-DFFF: a pair, or not UTF-16
+        lt   r17, r25, r16
+        jnz  r17, k8_3b
+        ldc  r16, 57344
+        lt   r17, r25, r16
+        jz   r17, k8_3b
+        ldc  r16, 56320
+        lt   r17, r25, r16
+        jz   r17, k8_x
+        lt   r17, r23, r21
+        jz   r17, k8_x
+        add  r16, r23, r23
+        ldx.16 r26, r20, r16
+        ldc  r16, 65535
+        and  r26, r26, r16
+        ldc  r16, 56320
+        lt   r17, r26, r16
+        jnz  r17, k8_x
+        ldc  r16, 57344
+        lt   r17, r26, r16
+        jz   r17, k8_x
+        addi r23, r23, 1
+        ldc  r16, 55296
+        sub  r25, r25, r16
+        li   r16, 10
+        shl  r25, r25, r16
+        ldc  r16, 56320
+        sub  r26, r26, r16
+        or   r25, r25, r26
+        ldc  r16, 65536
+        add  r25, r25, r16
+        li   r16, 18
+        shr  r17, r25, r16
+        li   r16, 240
+        or   r17, r17, r16
+        stx.8 r22, r17, r24
+        addi r24, r24, 1
+        li   r16, 12
+        shr  r17, r25, r16
+        call k8_cb
+        jmp  k8_t2
+k8_3b:  li   r16, 12
+        shr  r17, r25, r16
+        li   r16, 224
+        or   r17, r17, r16
+        stx.8 r22, r17, r24
+        addi r24, r24, 1
+k8_t2:  li   r16, 6
+        shr  r17, r25, r16
+        call k8_cb
+k8_t1:  mov  r17, r25
+        call k8_cb
+        jmp  k8_l
+k8_cb:  li   r16, 63                    ; a continuation byte: r17's low six bits
+        and  r17, r17, r16
+        li   r16, 128
+        or   r17, r17, r16
+        stx.8 r22, r17, r24
+        addi r24, r24, 1
+        ret
+k8_e:   li   r16, 0
+        stx.8 r22, r16, r24
+        mov  r0, r24
+        ret
+k8_x:   li   r0, -1
+        ret
+
+; kjoin: r1 a directory's real path (an object, all of it), r2 a path below it (checked), r3 its length, r4 the
+; separator, r5 an object -> r0 the length of directory, separator, path ('/' made the separator), a 0 after it.
+kjoin:  rlen r20, r1
+        li   r21, 0
+kj_d:   lt   r17, r21, r20
+        jz   r17, kj_s
+        ldx.8 r16, r1, r21
+        stx.8 r5, r16, r21
+        addi r21, r21, 1
+        jmp  kj_d
+kj_s:   stx.8 r5, r4, r21
+        addi r21, r21, 1
+        li   r22, 0
+kj_p:   lt   r17, r22, r3
+        jz   r17, kj_e
+        ldx.8 r16, r2, r22
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kj_c
+        mov  r16, r4
+kj_c:   stx.8 r5, r16, r21
+        addi r21, r21, 1
+        addi r22, r22, 1
+        jmp  kj_p
+kj_e:   li   r16, 0
+        stx.8 r5, r16, r21
+        mov  r0, r21
+        ret
+
+; kbelow: r1 a real path (an object), r2 its length, r3 a grant's real path (an object, all of it), r4 1 if equal
+; will do, r5 1 on Windows (ASCII letters case-blind, '\' the separator; else '/') -> r0 1 if the first equals the
+; second or lies below it.
+kbelow: rlen r20, r3
+        li   r0, 0
+        lt   r17, r2, r20
+        jnz  r17, kb_r
+        li   r21, 0
+kb_l:   lt   r17, r21, r20
+        jz   r17, kb_e
+        ldx.8 r22, r1, r21
+        ldx.8 r23, r3, r21
+        jz   r5, kb_c
+        li   r16, 65
+        lt   r17, r22, r16
+        jnz  r17, kb_1
+        li   r16, 90
+        lt   r17, r16, r22
+        jnz  r17, kb_1
+        addi r22, r22, 32
+kb_1:   li   r16, 65
+        lt   r17, r23, r16
+        jnz  r17, kb_c
+        li   r16, 90
+        lt   r17, r16, r23
+        jnz  r17, kb_c
+        addi r23, r23, 32
+kb_c:   ne   r17, r22, r23
+        jnz  r17, kb_r
+        addi r21, r21, 1
+        jmp  kb_l
+kb_e:   eq   r17, r2, r20
+        jz   r17, kb_s
+        mov  r0, r4
+        ret
+kb_s:   li   r24, 47
+        jz   r5, kb_t
+        li   r24, 92
+kb_t:   ldx.8 r16, r1, r20
+        eq   r0, r16, r24
+        jnz  r0, kb_r
+        jz   r20, kb_r
+        addi r16, r20, -1
+        ldx.8 r16, r3, r16
+        eq   r0, r16, r24
+kb_r:   ret

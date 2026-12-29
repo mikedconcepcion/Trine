@@ -1,0 +1,14 @@
+; dynamic indexing — the sound form. The REFERENCE still names its object, so
+; off-8 still finds its header; only the access moves.
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 111
+    li r4, 0
+    stx.64 r2, r3, r4
+    li r5, 222
+    li r6, 8
+    stx.64 r2, r5, r6
+    ldx.64 r7, r2, r4
+    ldx.64 r8, r2, r6
+    halt

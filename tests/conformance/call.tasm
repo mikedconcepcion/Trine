@@ -1,0 +1,10 @@
+; call/ret twice: 5 -> 10 -> 20
+.entry main
+main:
+    li   r1, 5
+    call double
+    call double
+    halt
+double:
+    add  r1, r1, r1
+    ret

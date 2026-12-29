@@ -1,0 +1,16 @@
+; A use-after-free reference (the generation is predictable: +1 per free) writes a poisoned link, 0x7FFFFFF8,
+; into a freed payload.
+.mem 65536
+start:
+  li   r1, 16
+  alloc.pool r2, r1            ; first pool obj; gen=1
+  ldc  r10, 0x1000000000000    ; +1 in the generation field (bit 48)
+  add  r11, r2, r10            ; r11 = same object, gen=2 (its gen AFTER free)
+  free r2                      ; free_tail[0]=base; header gen -> 2
+  ldc  r12, 0x7FFFFFF8         ; TARGET base to poison into the free list
+  st.32 r11, r12, 0            ; UAF write: payload[0..4] = TARGET (the link)
+  li   r1, 16
+  alloc.pool r13, r1           ; base = TARGET: trap alloc, nothing written
+  li   r1, 16
+  alloc.pool r14, r1           ; (here, after one real pop)
+  halt

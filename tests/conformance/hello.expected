@@ -1,0 +1,7 @@
+hello, world
+trap 0 none
+pc 5
+steps 6
+r0 13
+r1 1
+r3 13

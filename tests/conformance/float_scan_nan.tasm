@@ -1,0 +1,35 @@
+;;workers 1,2,4,12
+;;needs float
+; a float SCAN whose lanes sum to -inf and +inf. SPEC 4.9: every NaN result is 0x7FF8000000000000.
+.mem 65536
+    li r1, 128
+    alloc.arena r2, r1              ; column, 16 rows, zeros
+    ldc r3, -4503599627370497     ; -DBL_MAX
+    st.64 r2, r3, 0                 ; row 0, lane 0
+    st.64 r2, r3, 64                ; row 8, lane 0: lane 0 overflows to -inf
+    ldc r3, 9218868437227405312     ; +inf, row 1, lane 1
+    st.64 r2, r3, 8
+    li r1, 8
+    alloc.arena r4, r1
+    st.64 r4, r2, 0                 ; chunk table
+    li r1, 16
+    alloc.arena r5, r1              ; result
+    li r1, 64
+    alloc.arena r9, r1
+    li r6, 3
+    st.16 r9, r6, 0                 ; SCAN
+    st.16 r9, r6, 2
+    li r6, 16
+    st.32 r9, r6, 4
+    st.64 r9, r5, 8
+    st.64 r9, r4, 16
+    ldc r6, -4503599627370496       ; thresh = -inf (0xFFF0...)
+    st.64 r9, r6, 32
+    li r6, 1
+    st.64 r9, r6, 40
+    li r6, 16
+    st.64 r9, r6, 48
+    vop r9
+    ld.64 r10, r5, 0
+    ld.64 r11, r5, 8
+    halt

@@ -1,0 +1,542 @@
+; src/exe/pe.tasm: the Windows PE32+ file of a Trine executable, joined before bmain.tasm, which says the
+; state it reads (b_g in r15, b_p in r33, b_k in r34). Image base 0x140000000, no relocations: three sections.
+;   .rdata at 0x1000   the imports (KERNEL32.dll; pe_imp, generated: src/exe/peimp.tasm; their address table at
+;                      0x140001000, where tools/exegen/stub.s finds it, because .rdata is always first),
+;                      then for P and K: the function table, the entry table, the data items' references, and
+;                      the pool's initial bytes
+;   .text              the stub (1,024 bytes kept: tools/exegen/stub.s), P's code, K's code (16-aligned)
+;   .data              P's and K's contexts at 0 and 128, K's allocator block (arena_cur at 272), P's (at 16704):
+;                      the file holds these 16,728 bytes; then zero-filled: the count WriteFile gives (33120), each
+;                      program's steps and registers (33136, 33664), call stacks' pointers (34192, 34196), call
+;                      stacks (34208, 38304), save areas (42400, 175536), the stub's own words (309248), K's
+;                      memory (311296), then P's call stack and save area, sized by --depth (P's places
+;                      at 34208 and 42400 are left unused). P's memory is the stub's VirtualAlloc, so it may be 2 GiB.
+; Registers: r15, r33, r34 as bmain.tasm   r41 the file (a chunk directory)   r42 the place being written; helpers
+; use r1-r7 and r16-r31.
+
+; bpe: the rest of the layout, then the file written to standard output.
+bpe:    ld.64 r8, r15, 24             ; .text's RVA
+        ld.64 r9, r33, 152              ; P's code, then K's
+        ld.64 r16, r33, 120
+        add  r9, r9, r16
+        addi r9, r9, 15
+        li   r16, -16
+        and  r9, r9, r16
+        st.64 r34, r9, 152
+        ld.64 r16, r34, 120
+        add  r9, r9, r16
+        sub  r10, r9, r8
+        st.64 r15, r10, 32
+        li   r16, 4095                  ; .data, a page on
+        add  r9, r9, r16
+        li   r16, -4096
+        and  r9, r9, r16
+        st.64 r15, r9, 40
+        li   r16, 0                     ; P's memory: the stub's VirtualAlloc. K's after the save areas
+        st.64 r33, r16, 200
+        ldc  r16, 311296
+        add  r11, r9, r16
+        st.64 r34, r11, 200
+        ld.64 r16, r33, 256             ; .data ends with P's save area (after K's memory)
+        add  r12, r9, r16
+        ld.64 r16, r33, 264
+        addi r16, r16, 1
+        add  r16, r16, r16
+        add  r12, r12, r16
+        ldc  r16, 131080
+        add  r12, r12, r16
+        sub  r13, r12, r9
+        st.64 r15, r13, 48
+        li   r16, 4095
+        add  r12, r12, r16
+        li   r16, -4096
+        and  r12, r12, r16
+        st.64 r15, r12, 56
+        ldc  r16, 2147483648
+        ltu  r17, r12, r16
+        jnz  r17, bp_1
+        ldd  r1, f_bbig
+        mov  r2, r12
+        jmp  b_failr
+bp_1:   ld.64 r16, r15, 120             ; Linux: an ELF instead (elf.tasm)
+        li   r17, 8
+        and  r16, r16, r17
+        jnz  r16, belf
+        li   r16, -3584                 ; .rdata at 512 in the file
+        st.64 r15, r16, 176
+        ld.64 r8, r15, 16             ; the file: headers (512), .rdata, .text, .data, each to 512
+        li   r16, 511
+        add  r8, r8, r16
+        li   r16, -512
+        and  r8, r8, r16
+        st.64 r15, r8, 64
+        ld.64 r9, r15, 32
+        li   r16, 511
+        add  r9, r9, r16
+        li   r16, -512
+        and  r9, r9, r16
+        st.64 r15, r9, 72
+        addi r10, r8, 512
+        st.64 r15, r10, 80
+        add  r11, r10, r9
+        st.64 r15, r11, 88
+        li   r12, 16896
+        st.64 r15, r12, 96
+        add  r13, r11, r12
+        st.64 r15, r13, 104
+        mov  r1, r13
+        call ch_new
+        mov  r41, r0
+        call phdr
+        call prdata
+        call ptext
+        mov  r14, r33
+        call pctx
+        mov  r14, r34
+        call pctx
+; Before, the builder ended with status 0 having written nothing.
+pout:   ld.64 r8, r15, 104             ; written a chunk at a time
+        li   r9, 0
+po_l:   jz   r8, po_e
+        li   r16, 3
+        shl  r17, r9, r16
+        ldx.64 r2, r41, r17
+        li   r3, 32768
+        lt   r17, r8, r3
+        jz   r17, po_1
+        mov  r3, r8
+po_1:   sub  r8, r8, r3
+        li   r1, 1
+        host 2
+        ne   r17, r0, r3                ; ctl:BOUT
+        jnz  r17, po_no
+        addi r9, r9, 1
+        jmp  po_l
+po_e:   ret
+po_no:  ldd  r1, f_bout
+        jmp  b_failr
+
+; phdr: the DOS stub's two fields, the PE and COFF headers, the optional header and the section table.
+phdr:   li   r42, 0
+        li   r1, 0x5A4D                 ; "MZ"
+        li   r2, 2
+        call ob
+        li   r42, 60
+        li   r1, 64                     ; e_lfanew
+        li   r2, 4
+        call ob
+        li   r1, 0x4550                 ; "PE\0\0"
+        li   r2, 4
+        call ob
+        li   r1, 0x8664                 ; x86-64
+        li   r2, 2
+        call ob
+        li   r1, 3                      ; sections
+        li   r2, 2
+        call ob
+        li   r1, 0
+        li   r2, 12
+        call ob
+        li   r1, 240                    ; the optional header's size
+        li   r2, 2
+        call ob
+        li   r1, 0x23                   ; no relocations, executable, large addresses
+        li   r2, 2
+        call ob
+        li   r1, 0x20B                  ; PE32+ (and linker version 0.0)
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 72             ; SizeOfCode
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 64             ; SizeOfInitializedData
+        ld.64 r16, r15, 96
+        add  r1, r1, r16
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 24             ; the entry point: the stub
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 24             ; BaseOfCode
+        li   r2, 4
+        call ob
+        ldc  r1, 0x140000000
+        li   r2, 8
+        call ob
+        li   r1, 4096
+        li   r2, 4
+        call ob
+        li   r1, 512
+        li   r2, 4
+        call ob
+        li   r1, 6                      ; operating system 6.0, image 0.0, subsystem 6.0, Win32 version 0
+        li   r2, 8
+        call ob
+        li   r1, 6
+        li   r2, 8
+        call ob
+        ld.64 r1, r15, 56             ; SizeOfImage
+        li   r2, 4
+        call ob
+        li   r1, 512                    ; SizeOfHeaders
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 4
+        call ob
+        ldc  r1, 0x81000003             ; console; NX compatible, terminal-server aware
+        li   r2, 4
+        call ob
+        ldc  r1, 0x100000               ; the stack and the heap: reserve 1 MiB, commit 4 KiB
+        li   r2, 8
+        call ob
+        li   r1, 4096
+        li   r2, 8
+        call ob
+        ldc  r1, 0x100000
+        li   r2, 8
+        call ob
+        li   r1, 4096
+        li   r2, 8
+        call ob
+        li   r1, 0
+        li   r2, 4
+        call ob
+        li   r1, 16                     ; data directories
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 8
+        call ob
+        ldd  r16, pe_impd               ; the imports: after the address table
+        ld.64 r16, r16, 0
+        li   r1, 4096
+        add  r1, r1, r16
+        li   r2, 4
+        call ob
+        li   r1, 40
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 80
+        call ob
+        li   r1, 4096                   ; the import address table, its bytes
+        li   r2, 4
+        call ob
+        ldd  r1, pe_impd
+        ld.64 r1, r1, 0
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 24
+        call ob
+        ldc  r1, 0x61746164722E         ; ".rdata"
+        li   r2, 8
+        call ob
+        ld.64 r1, r15, 16
+        li   r2, 4
+        call ob
+        li   r1, 4096
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 64
+        li   r2, 4
+        call ob
+        li   r1, 512
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 12
+        call ob
+        ldc  r1, 0x40000040             ; initialized, read
+        li   r2, 4
+        call ob
+        ldc  r1, 0x747865742E           ; ".text"
+        li   r2, 8
+        call ob
+        ld.64 r1, r15, 32
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 24
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 72
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 80
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 12
+        call ob
+        ldc  r1, 0x60000020             ; code, execute, read
+        li   r2, 4
+        call ob
+        ldc  r1, 0x617461642E           ; ".data"
+        li   r2, 8
+        call ob
+        ld.64 r1, r15, 48
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 40
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 96
+        li   r2, 4
+        call ob
+        ld.64 r1, r15, 88
+        li   r2, 4
+        call ob
+        li   r1, 0
+        li   r2, 12
+        call ob
+        ldc  r1, 0xC0000040             ; initialized, read, write
+        li   r2, 4
+        call ob
+        ret
+
+; prdata: .rdata at 512 in the file: the imports, then P's and K's tables and pools.
+prdata: ldd  r8, pe_imp
+        li   r9, 0
+        rlen r10, r8
+pr_i:   lt   r17, r9, r10
+        jz   r17, pr_v
+        ldx.8 r3, r8, r9
+        li   r16, 255
+        and  r3, r3, r16
+        mov  r1, r41
+        addi r2, r9, 512
+        call ch_put8
+        addi r9, r9, 1
+        jmp  pr_i
+pr_v:   mov  r14, r33
+        call prvm
+        mov  r14, r34
+prvm:   ld.64 r10, r15, 176             ; an RVA in .rdata and this: its place in the file
+        ld.64 r1, r14, 160              ; the function table
+        add  r1, r1, r10
+        ld.64 r2, r14, 72
+        li   r3, 0
+        ld.64 r4, r14, 16
+        li   r16, 2
+        shl  r4, r4, r16
+        call dcp
+        ld.64 r1, r14, 168              ; the entry table
+        add  r1, r1, r10
+        ld.64 r2, r14, 128
+        li   r3, 0
+        ld.64 r4, r14, 0
+        addi r4, r4, 1
+        li   r16, 2
+        shl  r4, r4, r16
+        call dcp
+        ld.64 r1, r14, 176              ; the data items' references
+        add  r1, r1, r10
+        ld.64 r2, r14, 144
+        li   r3, 0
+        ld.64 r4, r14, 24
+        li   r16, 3
+        shl  r4, r4, r16
+        call dcp
+        ld.64 r8, r14, 184              ; the pool: each item's header and bytes
+        add  r8, r8, r10
+        ld.64 r9, r14, 136
+        li   r11, 0                     ; the item
+        li   r12, 0                     ; its bytes' place in DATA
+pp_l:   ld.64 r17, r14, 24
+        lt   r18, r11, r17
+        jz   r18, pp_e
+        ld.64 r1, r14, 144
+        mov  r2, r11
+        call ch_get64
+        ldc  r16, 0xFFFFFFFF
+        and  r13, r0, r16               ; its payload's offset
+        li   r16, 32
+        shr  r20, r0, r16
+        li   r16, 65535
+        and  r20, r20, r16              ; its size
+        sub  r42, r13, r9
+        add  r42, r42, r8
+        addi r42, r42, -8
+        li   r16, 32                    ; generation 1, the pool's epoch 1, the size, static
+        shl  r1, r20, r16
+        ldc  r16, 0x2000000010001
+        or   r1, r1, r16
+        li   r2, 8
+        call ob
+        mov  r1, r42
+        ld.64 r2, r14, 88
+        mov  r3, r12
+        mov  r4, r20
+        jnz  r11, pp_w
+        ld.64 r4, r14, 272              ; item 0: its zero tail left out
+pp_w:   add  r12, r12, r20
+        call dcp
+        addi r11, r11, 1
+        jmp  pp_l
+pp_e:   ret
+
+; ptext: P's code and K's code in .text, then the stub at its start.
+ptext:  ld.64 r1, r15, 80
+        addi r1, r1, 1024
+        ld.64 r2, r33, 112
+        li   r3, 0
+        ld.64 r4, r33, 120
+        call dcp
+        ld.64 r1, r34, 152
+        ld.64 r16, r15, 24
+        sub  r1, r1, r16
+        ld.64 r16, r15, 80
+        add  r1, r1, r16
+        ld.64 r2, r34, 112
+        li   r3, 0
+        ld.64 r4, r34, 120
+        call dcp
+        ld.64 r42, r15, 80
+        jmp  stub
+
+; pctx: r14 a record: its context and its allocator block's words, in .data, as the engine sets them.
+pctx:   ldc  r13, 0x140000000
+        ld.64 r12, r15, 40
+        add  r12, r12, r13              ; .data's address
+        ld.64 r16, r15, 88
+        ld.64 r17, r14, 208
+        add  r42, r16, r17
+        ld.64 r1, r14, 200              ; +0 mem (P's: 0, its stub fills it)
+        jz   r1, pc_m
+        add  r1, r1, r13
+pc_m:
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 48               ; +8 limit
+        addi r1, r1, -8
+        li   r2, 8
+        call ob
+        ldc  r1, 0x100000001            ; +16 the epochs: the pool's 1, the arena's 1; +24 no trap
+        li   r2, 16
+        call ob
+        ld.64 r1, r14, 240              ; +32 csp
+        add  r1, r1, r12
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 248              ; +40 cstack
+        add  r1, r1, r12
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 168              ; +48 the entry table
+        add  r1, r1, r13
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 152              ; +56 the code
+        add  r1, r1, r13
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 256              ; +64 the save area
+        add  r1, r1, r12
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 176              ; +72 the data items' references
+        add  r1, r1, r13
+        li   r2, 8
+        call ob
+        li   r1, 1                      ; +80 stop: JIT_STOP_MAX, no budget
+        li   r16, 62
+        shl  r1, r1, r16
+        li   r2, 8
+        call ob
+        li   r1, 0                      ; +88 nothing lent
+        li   r2, 24
+        call ob
+        ld.64 r1, r14, 216              ; +112 the allocator's block
+        add  r1, r1, r12
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 264              ; +120 the call depth
+        li   r2, 8
+        call ob
+        ld.64 r16, r15, 88            ; the block from 16 before its arena_cur
+        ld.64 r17, r14, 216
+        add  r42, r16, r17
+        addi r42, r42, -16
+        ld.64 r1, r14, 48               ; n_mem
+        li   r2, 8
+        call ob
+        ld.64 r1, r14, 48               ; limit
+        addi r1, r1, -8
+        li   r2, 8
+        call ob
+        li   r1, 0                      ; arena_cur
+        li   r2, 4
+        call ob
+        ld.64 r1, r14, 136              ; pool_cur
+        li   r2, 4
+        call ob
+        li   r1, 0                      ; arena_hi
+        li   r2, 4
+        call ob
+        ldc  r1, 0x100000001            ; the epochs
+        li   r2, 8
+        call ob
+        ret
+
+; ob: r1's low r2 bytes, little-endian, at r42 in the file, and r42 moved past them. Uses r24, r25.
+ob:     mov  r24, r1
+        mov  r25, r2
+ob_l:   jz   r25, ob_e
+        mov  r1, r41
+        mov  r2, r42
+        li   r16, 255
+        and  r3, r24, r16
+        call ch_put8
+        li   r16, 8
+        shr  r24, r24, r16
+        addi r42, r42, 1
+        addi r25, r25, -1
+        jmp  ob_l
+ob_e:   ret
+; om: `mov reg, imm64`: r1 its two opcode bytes, r2 the value. Uses r24-r26.
+om:     mov  r26, r2
+        li   r2, 2
+        call ob
+        mov  r1, r26
+        li   r2, 8
+        jmp  ob
+; dcp: r1 a place in the file, r2 a directory, r3 a place in it, r4 bytes: copied, a piece inside both chunks at a
+; time. Uses r16-r31.
+dcp:    mov  r24, r1
+        mov  r25, r2
+        mov  r26, r3
+        mov  r27, r4
+dp_l:   jz   r27, dp_e
+        li   r16, 15
+        shr  r17, r24, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r20, r41, r17
+        li   r16, 32767
+        and  r21, r24, r16
+        li   r16, 15
+        shr  r17, r26, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r22, r25, r17
+        li   r16, 32767
+        and  r23, r26, r16
+        li   r16, 32768
+        sub  r28, r16, r21
+        sub  r29, r16, r23
+        lt   r17, r29, r28
+        jz   r17, dp_1
+        mov  r28, r29
+dp_1:   lt   r17, r27, r28
+        jz   r17, dp_2
+        mov  r28, r27
+dp_2:   copy r20, r22, r28
+        add  r24, r24, r28
+        add  r26, r26, r28
+        sub  r27, r27, r28
+        jmp  dp_l
+dp_e:   ret

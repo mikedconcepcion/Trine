@@ -1,0 +1,25 @@
+; a branch that CHAINS into another region's door re-guards it, as a compiled ret does
+; (jit_call_reguard). r2 is cached in the loop's region (never written there). At i = 3 the loop leaves to
+; `kill`, which frees r2 (`free` is not native, so what follows it is another region) and jumps back: that
+; jmp chains into the loop's door, whose guard finds r2 stale and bails, and the interpreter traps gen at
+; the load. A chain that skipped the door's guards would read the freed block and run on.
+.mem 4096
+        li   r1, 64
+        alloc.pool r2, r1        ; A
+        li   r3, 0               ; i
+        li   r4, 10              ; n
+        li   r5, 0               ; acc
+        li   r8, 3               ; leave at i = 3
+loop:   ld.64 r6, r2, 8          ; pc 6: traps gen after the free
+        add  r5, r5, r6
+        addi r6, r6, 1
+        st.64 r2, r6, 8
+        addi r3, r3, 1
+        eq   r7, r3, r8
+        jnz  r7, kill
+        lt   r7, r3, r4
+        jnz  r7, loop
+        halt
+kill:   free r2
+        li   r9, 1
+        jmp  loop                ; 6 + 2 * 9 + 7 + 3 + 1 = 35 steps; acc = 0 + 1 + 2 = 3

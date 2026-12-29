@@ -1,0 +1,128 @@
+; ---- stage 10: the twins (jit.c's TWINS, jit_exit.c's bail_to) -----------------------------------------
+; A region in which a bail can go on at one of its own pcs has a TWIN: the region again, planned with no cache slots,
+; after every region. The bail jumps to its pc's stub in the twin, just past the stub's prologue: the register file is
+; current and the steps counted, where the interpreter would have gone on. The C finds the twinned regions with a dry
+; run; only such a bail changes a region's bytes, so here each one is sent to the twin as it is made, and a region
+; that made one is twinned (main.tasm keeps it in TWL).
+;
+; ST: +2096 TWN (1 while a twin is made)   +2104 BAILM (a byte a pc: a bail goes on there; then the twin's doors)
+;     +2112 TWE (the twins' entry table, a word a pc, as ENT)   +2120 FIX, +2128 their count: the jumps to a twin
+;     (two words each: the rel32's place, the pc)   +2136 TWL, +2144 their count: the twinned regions (LO, HI)
+;     +2152 TGT, kept while the twins are made   +2160 the most slots a plan takes (3; a twin's, 0)
+
+; bail: r1 a pc -> a bail there. In a region, not a twin, with the pc inside it: jmp the pc's stub in the twin, kept in
+; FIX for twins to aim, the pc marked one of the twin's doors. Else mov eax, pc; jmp the epilogue
+bail:   save r8, r9
+        mov  r8, r1
+        ld.64 r16, r62, 2096            ; a twin's bail leaves for the interpreter
+        jnz  r16, bl_x
+        lt   r16, r8, r59
+        jnz  r16, bl_x
+        lt   r16, r8, r60
+        jz   r16, bl_x
+        ld.64 r1, r62, 2104
+        mov  r2, r8
+        li   r3, 1
+        call put8                       ; ctl:BAILMARK
+        li   r1, 0xE9
+        call e8
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        mov  r1, r9
+        mov  r2, r8
+        li   r3, 2120
+        call padd
+        ret
+bl_x:   mov  r1, r8
+        call exit_to
+        ret
+
+; padd: r1, r2 two words, r3 the ST offset of a list's directory (its count 8 past it) -> the pair appended, its
+; chunk made as it fills (as efix_add)
+padd:   ldx.64 r20, r62, r3
+        addi r21, r3, 8
+        ldx.64 r19, r62, r21
+        shl  r18, r19, r38
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r20, r16
+        jnz  r17, pa_p
+        li   r22, 32768
+        alloc.arena r17, r22
+        stx.64 r20, r17, r16
+pa_p:   and  r16, r18, r37
+        stx.32 r17, r1, r16
+        addi r16, r16, 4
+        stx.32 r17, r2, r16
+        addi r19, r19, 1
+        stx.64 r62, r19, r21
+        ret
+
+; twins: after every region, each twin, in order: no slots, its doors the region's and its bails' pcs, its stubs in
+; TWE; then each kept jump aimed past its pc's stub's prologue. -> r0 the bytes, or 0 when a pc has no stub (the C
+; builds no JIT then: this code's fault)
+twins:  save r8, r10
+        li   r16, 1
+        st.64 r62, r16, 2096
+        li   r16, 0                     ; ctl:TWNCACHE
+        st.64 r62, r16, 2160
+        st.64 r62, r48, 2152
+        ld.64 r48, r62, 2104
+        ld.64 r46, r62, 2112            ; ctl:TWENT
+        li   r8, 0
+tw_l:   ld.64 r16, r62, 2144
+        lt   r16, r8, r16
+        jz   r16, tw_a
+        ld.64 r1, r62, 2136
+        add  r2, r8, r8
+        call get32
+        mov  r59, r0
+        ld.64 r1, r62, 2136
+        add  r2, r8, r8
+        addi r2, r2, 1
+        call get32
+        mov  r60, r0
+        mov  r9, r59                    ; the twin's doors: the region's too, its sentinel's included
+tw_d:   lt   r16, r60, r9
+        jnz  r16, tw_e
+        ld.64 r1, r62, 2152
+        mov  r2, r9
+        call get8
+        jz   r0, tw_n
+        mov  r1, r48
+        mov  r2, r9
+        li   r3, 1
+        call put8
+tw_n:   addi r9, r9, 1
+        jmp  tw_d
+tw_e:   call region
+        addi r8, r8, 1
+        jmp  tw_l
+tw_a:   li   r8, 0                      ; the jumps, aimed
+ta_l:   ld.64 r16, r62, 2128
+        lt   r16, r8, r16
+        jz   r16, ta_d
+        ld.64 r1, r62, 2120
+        add  r2, r8, r8
+        call get32
+        mov  r9, r0
+        ld.64 r1, r62, 2120
+        add  r2, r8, r8
+        addi r2, r2, 1
+        call get32
+        mov  r1, r46
+        mov  r2, r0
+        call get32
+        jz   r0, ta_f
+        ld.64 r16, r62, 24              ; the stub + 1, less 1, and the prologue (ST+24 is its length less 1)
+        add  r2, r0, r16
+        addi r2, r2, 0                  ; ctl:RESTEP
+        mov  r1, r9
+        call poke_rel
+        addi r8, r8, 1
+        jmp  ta_l
+ta_d:   mov  r0, r44
+        ret
+ta_f:   li   r0, 0
+        ret

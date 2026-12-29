@@ -1,0 +1,19 @@
+; a loop that calls `get` each pass; the callee's load runs past a four-word array on the fifth pass
+; and traps span inside the callee. The loop's values were written back before the call, so the dump shows the
+; fifth pass's r2 and r3, and four passes' r5.
+.mem 4096
+.data arr
+        .i64 7, -3, 12, 5
+        ldd  r10, arr
+        li   r1, 0               ; byte index
+        li   r2, 0
+        li   r3, 0
+        li   r5, 0
+loop:   addi r2, r2, 5
+        mul  r3, r2, r2
+        call get
+        add  r5, r5, r4
+        addi r1, r1, 8
+        jmp  loop
+get:    ldx.64 r4, r10, r1
+        ret

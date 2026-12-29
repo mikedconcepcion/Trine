@@ -1,0 +1,41 @@
+; ahead inside a loop that has machine registers: eleven hot registers for a pool of
+; ten, every one carried across the three requests of a pass. A request that wrote a machine register (it uses
+; rax, rcx and rdx) or its own operand would change the sums.
+.mem 262144
+        ldc   r1, 4096
+        alloc.arena r20, r1
+        li    r2, 0
+        ldc   r3, 3000
+        li    r21, 200
+        ldc   r10, 3
+        ldc   r11, 5
+        ldc   r12, -7046029254386353131
+        ldc   r13, 11
+        ldc   r14, -7
+        ldc   r15, 13
+        ldc   r16, 81985529216486895
+        ldc   r17, 17
+lp:     add   r10, r10, r2
+        add   r11, r11, r10
+        xor   r12, r12, r11
+        add   r13, r13, r12
+        ahead r20, r13, r21
+        sub   r14, r14, r13
+        add   r15, r15, r14
+        xor   r16, r16, r15
+        add   r17, r17, r16
+        ahead r20, r2, r15
+        add   r10, r10, r17
+        xor   r11, r11, r14
+        add   r12, r12, r3
+        sub   r13, r13, r16
+        ahead r12, r11, r10
+        add   r14, r14, r10
+        add   r15, r15, r12
+        add   r16, r16, r13
+        xor   r17, r17, r11
+        addi  r2, r2, 1
+        lt    r4, r2, r3
+        jnz   r4, lp
+        li    r20, 0
+        halt

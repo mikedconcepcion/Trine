@@ -1,0 +1,16 @@
+; a destination overlapping the source in one object traps verb-alias (16), after both
+; references pass: the source is words 0-3 of a 6-word object, the destination 4 words from byte 8 (word 1).
+; At the same bytes (in place) it would run: vmap_edges.
+.mem 4096
+        jmp  go
+go:     ldd  r3, a
+        li   r4, 0
+        mov  r1, r3
+        li   r2, 8
+        li   r5, 4
+        li   r6, 0
+        li   r7, 10
+        vmap.i64 r1, r3, r5             ; pc 8
+        halt
+.data a
+        .i64 1, 2, 3, 4, 5, 6

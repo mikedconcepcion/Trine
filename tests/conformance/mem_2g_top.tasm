@@ -1,0 +1,30 @@
+; a 2 GiB guest, TRINE_MAX_MEM, which ends where the lent window starts (2^31). The pool's
+; first object ends exactly at 2^31: written and read at its last bytes through st/ld and stx/ldx, copied to the
+; arena at the bottom and back. The same object one byte higher ends past the top: its first load traps span.
+.mem 2147483648
+start:
+        li   r20, 64
+        alloc.pool r2, r20              ; off 2^31 - 64, len 64
+        ldc  r5, 0x1122334455667788
+        st.64 r2, r5, 56                ; its last 8 bytes, the guest's last
+        ld.64 r6, r2, 56
+        li   r7, 63
+        li   r8, 165
+        stx.8 r2, r8, r7                ; its last byte
+        ldx.8 r9, r2, r7
+        li   r20, 64
+        alloc.arena r10, r20            ; at the bottom
+        li   r11, 0                     ; copy's offsets: the destination's (r10 + 1), the source's (r2 + 1)
+        li   r3, 0
+        li   r12, 64
+        copy r10, r2, r12               ; the top to the bottom
+        ld.64 r13, r10, 56
+        ldx.8 r14, r10, r7
+        ldc  r15, 0x0102030405060708
+        st.64 r10, r15, 0
+        copy r2, r10, r12               ; and back
+        ld.64 r16, r2, 0
+        ld.64 r17, r2, 56
+        addi r18, r2, 1                 ; one byte higher: it ends at 2^31 + 1
+        ld.8 r19, r18, 0                ; traps span
+        halt

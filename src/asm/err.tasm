@@ -1,0 +1,329 @@
+; ---- the messages: asm.c's aerr ("line N: " then the text), written to standard error, then trap 1 --------------
+; The builders use r1-r3 and r29-r34 only, so a caller keeps a message's values in r20-r28 while it builds.
+
+; e_begin: the message starts afresh with "line N: ".
+e_begin: li  r29, 0
+        st.64 r45, r29, 8
+        ldd  r1, m_line
+        call e_lit
+        mov  r1, r42
+        call e_dec
+        ldd  r1, m_colsp
+        jmp  e_lit
+
+; e_lit: r1 a data item, all of it. e_ref: r1 an object, r2 an offset, r3 n bytes. e_lb: r1, r2 a view of LB.
+e_lit:  rlen r3, r1
+        li   r2, 0
+e_ref:  ld.64 r29, r45, 0
+        ld.64 r30, r45, 8
+        mov  r31, r1
+        mov  r32, r2
+        copy r29, r31, r3
+        add  r30, r30, r3
+        st.64 r45, r30, 8
+        ret
+e_lb:   sub  r3, r2, r1
+        mov  r2, r1
+        mov  r1, r40
+        jmp  e_ref
+
+; e_chr: r1 one byte.
+e_chr:  ld.64 r29, r45, 0
+        ld.64 r30, r45, 8
+        stx.8 r29, r1, r30
+        addi r30, r30, 1
+        st.64 r45, r30, 8
+        ret
+
+; e_dec: r1 in decimal, signed (worked as a value <= 0, so INT64_MIN needs no special case).
+e_dec:  ld.64 r29, r45, 0
+        ld.64 r30, r45, 8
+        li   r31, 0
+        le   r32, r31, r1
+        jnz  r32, ed_pos
+        li   r33, 45                    ; '-'
+        stx.8 r29, r33, r30
+        addi r30, r30, 1
+        jmp  ed_go
+ed_pos: sub  r1, r31, r1
+ed_go:  mov  r34, r30
+        li   r32, 10
+ed_lp:  div  r33, r1, r32
+        mul  r31, r33, r32
+        sub  r31, r31, r1
+        addi r31, r31, 48
+        stx.8 r29, r31, r30
+        addi r30, r30, 1
+        mov  r1, r33
+        jnz  r1, ed_lp
+        addi r31, r30, -1               ; the digits came lowest first
+ed_rv:  lt   r32, r34, r31
+        jz   r32, ed_d
+        ldx.8 r1, r29, r34
+        ldx.8 r33, r29, r31
+        stx.8 r29, r33, r34
+        stx.8 r29, r1, r31
+        addi r34, r34, 1
+        addi r31, r31, -1
+        jmp  ed_rv
+ed_d:   st.64 r45, r30, 8
+        ret
+
+; fail: the message, a newline, to standard error; then stop.
+fail:   ld.64 r29, r45, 0
+        ld.64 r30, r45, 8
+        li   r31, 10
+        stx.8 r29, r31, r30
+        addi r30, r30, 1
+        li   r1, 2
+        mov  r2, r29
+        mov  r3, r30
+        host 2
+        trap 1
+
+; The shapes. None returns.
+; e_p: r1 a whole message.
+e_p:    mov  r20, r1
+        call e_begin
+        mov  r1, r20
+        call e_lit
+        jmp  fail
+; e_pvs: r1 a prefix, r2, r3 a view of LB, r4 a suffix.
+e_pvs:  mov  r20, r1
+        mov  r21, r2
+        mov  r22, r3
+        mov  r23, r4
+        call e_begin
+        mov  r1, r20
+        call e_lit
+        mov  r1, r21
+        mov  r2, r22
+        call e_lb
+        mov  r1, r23
+        call e_lit
+        jmp  fail
+; e_pds: r1 a prefix, r2 a number, r3 a suffix (0: none).
+e_pds:  mov  r20, r1
+        mov  r21, r2
+        mov  r22, r3
+        call e_begin
+        mov  r1, r20
+        call e_lit
+        mov  r1, r21
+        call e_dec
+        jz   r22, fail
+        mov  r1, r22
+        call e_lit
+        jmp  fail
+; e_prs: r1 a prefix (0: none), r2 an object, r3 an offset, r4 n, r5 a suffix.
+e_prs:  mov  r20, r1
+        mov  r21, r2
+        mov  r22, r3
+        mov  r23, r4
+        mov  r24, r5
+        call e_begin
+        jz   r20, ep_v
+        mov  r1, r20
+        call e_lit
+ep_v:   mov  r1, r21
+        mov  r2, r22
+        mov  r3, r23
+        call e_ref
+        mov  r1, r24
+        call e_lit
+        jmp  fail
+; e_rec: r1 a prefix, r2 a name's record, r3 a suffix.
+e_rec:  mov  r5, r3
+        ld.8 r4, r2, 16
+        li   r3, 18
+        jmp  e_prs
+; e_read: standard input could not be read (not asm.c's: it is given its text).
+e_read: ldd  r1, m_cantr
+        jmp  e_p
+
+.data m_line
+        .ascii "line "
+.data m_colsp
+        .ascii ": "
+.data m_q
+        .ascii "'"
+.data m_oom
+        .ascii "out of memory"
+.data m_cantr
+        .ascii "cannot read the source"
+.data m_cantw
+        .ascii "cannot write the image"
+.data m_cstfull
+        .ascii "constant pool exceeds 262144 entries"
+.data m_duplab
+        .ascii "duplicate label '"
+.data m_toomany
+        .ascii "too many operands"
+.data m_emptyop
+        .ascii "empty operand "
+.data m_expreg
+        .ascii "expected a register, got '"
+.data m_malreg
+        .ascii "malformed register '"
+.data m_regr
+        .ascii "register r"
+.data m_regout
+        .ascii " outside r0..r63"
+.data m_expint
+        .ascii "expected an integer, got '"
+.data m_intq
+        .ascii "integer '"
+.data m_nofit64
+        .ascii "' does not fit in 64 bits"
+.data m_imm
+        .ascii "immediate "
+.data m_imm18
+        .ascii " outside 18-bit signed range [-131072,131071] (use ldc for wide constants)"
+.data m_imm12
+        .ascii " outside 12-bit signed range [-2048,2047] (use ldc for wide constants)"
+.data m_unklab
+        .ascii "unknown label '"
+.data m_tgt
+        .ascii "target "
+.data m_tgt2
+        .ascii " outside [0,16777216)"
+.data m_is
+        .ascii " is "
+.data m_far
+        .ascii " words away; a branch reaches 131,071 (use callx)"
+.data m_nodata
+        .ascii "data before any .data item"
+.data m_ditem
+        .ascii "data item '"
+.data m_exceed
+        .ascii "' exceeds 65534 bytes"
+.data m_isempty
+        .ascii "' is empty"
+.data m_ascii1
+        .ascii ".ascii takes one \"string\""
+.data m_xhex
+        .ascii "\\x needs two hex digits"
+.data m_unkesc
+        .ascii "unknown escape '\\"
+.data m_unterm
+        .ascii "unterminated string"
+.data m_textaf
+        .ascii "text after the string"
+.data m_emptys
+        .ascii "empty string"
+.data m_novals
+        .ascii "no values"
+.data m_nofit
+        .ascii " does not fit "
+.data m_byte
+        .ascii " byte"
+.data m_mallab
+        .ascii "malformed label"
+.data m_illlab
+        .ascii "illegal character in label '"
+.data m_mem1
+        .ascii ".mem takes one size in bytes"
+.data m_mem2
+        .ascii ".mem "
+.data m_mem3
+        .ascii " must be a multiple of 8 in [64,2147483648]"
+.data m_entry1
+        .ascii ".entry takes one label"
+.data m_data1
+        .ascii ".data takes one name"
+.data m_maldat
+        .ascii "malformed data name"
+.data m_illdat
+        .ascii "illegal character in data name '"
+.data m_dupdat
+        .ascii "duplicate data item '"
+.data m_manyit
+        .ascii "more than 262144 data items"
+.data m_zero1
+        .ascii ".zero takes one size"
+.data m_zero2
+        .ascii ".zero "
+.data m_zero3
+        .ascii " outside 1..65534"
+.data m_func1
+        .ascii ".func takes one label"
+.data m_dupfn
+        .ascii "duplicate .func '"
+.data m_exp1
+        .ascii ".export takes one label"
+.data m_dupex
+        .ascii "duplicate .export '"
+.data m_unkdir
+        .ascii "unknown directive '"
+.data m_unkins
+        .ascii "unknown instruction '"
+.data m_noops
+        .ascii " takes no operands"
+.data m_1op
+        .ascii " takes 1 operand"
+.data m_2ops
+        .ascii " takes 2 operands"
+.data m_3ops
+        .ascii " takes 3 operands"
+.data m_saver
+        .ascii "save r"
+.data m_commar
+        .ascii ", r"
+.data m_save2
+        .ascii ": the first register must not be above the second"
+.data m_copyr
+        .ascii "copy r"
+.data m_copy2
+        .ascii ": the first two registers name pairs (a reference and its offset), so neither may be r63"
+.data m_spanr
+        .ascii " r"
+.data m_span2
+        .ascii ": the second register names a pair (a reference and its offset), so it may not be r63"
+.data m_vmap2
+        .ascii ": the first two registers name pairs (a reference and its offset) and the third a triple (the count, the operation and its operand), so the first two may not be r63 and the third not r62 or r63"
+.data m_vgrp2
+        .ascii ": each of the three registers names four (the table, its offset, its slots and the groups; the keys and the values, a reference and an offset each; the count, the operation, the least key and the first row), so none may be past r60"
+.data m_vdn2
+        .ascii ": the first two registers name pairs (a reference and its offset) and the third four (y's reference, its offset, a row's elements and the rows); none may be past r60"
+.data m_vzip2
+        .ascii ": the three registers name pairs (two references and their offsets, then the count and the operation), so none may be r63"
+.data m_vsel2
+        .ascii ": the first two registers name pairs (a reference and its offset) and the third a triple (the count and two bounds), so the first two may not be r63 and the third not r62 or r63"
+.data m_vdot2
+        .ascii ": the second and third registers name pairs (a reference and its offset) and vdot2 writes the first and the next, so none of them may be r63"
+.data m_notfunc
+        .ascii "' is not a .func"
+.data m_memoff
+        .ascii "memory offset "
+.data m_memoff2
+        .ascii " outside 12-bit unsigned range [0,4095] (an offset before a span can never be valid)"
+.data m_unkdat
+        .ascii "unknown data item '"
+.data m_dindex
+        .ascii "data index "
+.data m_outside
+        .ascii " outside "
+.data m_items
+        .ascii " items"
+.data m_code
+        .ascii "code "
+.data m_code2
+        .ascii " outside [0,262143]"
+.data m_long
+        .ascii "line longer than 511 characters"
+.data m_nulb
+        .ascii "NUL byte in the source"
+.data m_longn
+        .ascii "name longer than 63 bytes"
+.data m_funcq
+        .ascii ".func '"
+.data m_expq
+        .ascii ".export '"
+.data m_notlab
+        .ascii "' is not a label"
+.data m_noins
+        .ascii "no instructions"
+.data m_entnf
+        .ascii "entry label '"
+.data m_entnf2
+        .ascii "' not found"

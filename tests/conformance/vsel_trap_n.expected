@@ -1,0 +1,6 @@
+trap 9 span
+pc 8
+steps 9
+r1 5
+r5 8192
+r7 9

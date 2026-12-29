@@ -1,0 +1,4 @@
+; lib/fp_nofast.tasm: lib/fp_read.tasm without the fast path, for an integer-only engine: every decimal
+; takes the general method (lib/fp_round.tasm's fp_cf). An engine with floats joins lib/fp_fast.tasm instead.
+fp_dfast:
+        jmp  fp_dslow

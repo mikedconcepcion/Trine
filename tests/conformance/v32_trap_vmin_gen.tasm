@@ -1,0 +1,17 @@
+; vmin.i32 through a reference of another generation traps gen (10).
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r5, 4
+        li   r6, -1
+        li   r7, 1
+        ldc  r9, 281474976710656
+        add  r3, r3, r9
+        vmin.i32 r1, r3, r5
+        halt
+.data s
+        .zero 16
+.data d
+        .zero 32

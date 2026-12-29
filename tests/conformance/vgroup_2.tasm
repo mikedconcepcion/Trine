@@ -1,0 +1,201 @@
+;;needs float
+; vgroup.f64 over keys in runs (the compiled loop keeps a run's rows and aggregate in machine
+; registers), a least key of -3, 8 slots, and its operands at r52-r55, r56-r59, r60-r63; sum, then greatest
+; and least into other tables; a second call adds one row to a slot the first filled. The table's 20 words
+; are folded, then the rows taken and the groups.
+.mem 8192
+        jmp  go
+go:
+        ldd  r52, t1
+        li   r53, 0
+        li   r54, 8
+        li   r55, 0
+        ldd  r56, k
+        li   r57, 0
+        ldd  r58, v
+        li   r59, 0
+        li   r60, 32
+        li   r61, 1
+        li   r62, -3
+        li   r63, 7
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r32, 0
+h1:
+        ldx.64 r10, r52, r9
+        mul  r32, r32, r11
+        add  r32, r32, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h1
+        mul  r32, r32, r11
+        add  r32, r32, r60
+        mul  r32, r32, r11
+        add  r32, r32, r55
+        ldd  r52, t1
+        li   r53, 0
+        li   r54, 8
+        ldd  r56, k
+        li   r57, 8
+        ldd  r58, v
+        li   r59, 16
+        li   r60, 1
+        li   r61, 1
+        li   r62, -3
+        li   r63, 900
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r33, 0
+h2:
+        ldx.64 r10, r52, r9
+        mul  r33, r33, r11
+        add  r33, r33, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h2
+        mul  r33, r33, r11
+        add  r33, r33, r60
+        mul  r33, r33, r11
+        add  r33, r33, r55
+        ldd  r52, t3
+        li   r53, 0
+        li   r54, 8
+        li   r55, 0
+        ldd  r56, k
+        li   r57, 0
+        ldd  r58, v
+        li   r59, 0
+        li   r60, 32
+        li   r61, 3
+        li   r62, -3
+        li   r63, 7
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r34, 0
+h3:
+        ldx.64 r10, r52, r9
+        mul  r34, r34, r11
+        add  r34, r34, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h3
+        mul  r34, r34, r11
+        add  r34, r34, r60
+        mul  r34, r34, r11
+        add  r34, r34, r55
+        ldd  r52, t3
+        li   r53, 0
+        li   r54, 8
+        ldd  r56, k
+        li   r57, 8
+        ldd  r58, v
+        li   r59, 16
+        li   r60, 1
+        li   r61, 3
+        li   r62, -3
+        li   r63, 900
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r35, 0
+h4:
+        ldx.64 r10, r52, r9
+        mul  r35, r35, r11
+        add  r35, r35, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        mul  r35, r35, r11
+        add  r35, r35, r60
+        mul  r35, r35, r11
+        add  r35, r35, r55
+        ldd  r52, t2
+        li   r53, 0
+        li   r54, 8
+        li   r55, 0
+        ldd  r56, k
+        li   r57, 0
+        ldd  r58, v
+        li   r59, 0
+        li   r60, 32
+        li   r61, 2
+        li   r62, -3
+        li   r63, 7
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r36, 0
+h5:
+        ldx.64 r10, r52, r9
+        mul  r36, r36, r11
+        add  r36, r36, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        mul  r36, r36, r11
+        add  r36, r36, r60
+        mul  r36, r36, r11
+        add  r36, r36, r55
+        ldd  r52, t2
+        li   r53, 0
+        li   r54, 8
+        ldd  r56, k
+        li   r57, 8
+        ldd  r58, v
+        li   r59, 16
+        li   r60, 1
+        li   r61, 2
+        li   r62, -3
+        li   r63, 900
+        vgroup.f64 r52, r56, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r37, 0
+h6:
+        ldx.64 r10, r52, r9
+        mul  r37, r37, r11
+        add  r37, r37, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h6
+        mul  r37, r37, r11
+        add  r37, r37, r60
+        mul  r37, r37, r11
+        add  r37, r37, r55
+        li   r52, 0
+        li   r56, 0
+        li   r58, 0
+        halt
+.data k
+        .i64 -4609434218613702656, -4609434218613702656, -4609434218613702656, -4609434218613702656
+        .i64 -4609434218613702656, -4616189618054758400, -4616189618054758400, -4616189618054758400
+        .i64 -4616189618054758400, -4616189618054758400, -4616189618054758400, -4616189618054758400
+        .i64 4611686018427387904, -4609434218613702656, -4609434218613702656, -4609434218613702656
+        .i64 -4609434218613702656, 4616189618054758400, 4616189618054758400, 4616189618054758400
+        .i64 4616189618054758400, 4616189618054758400, 4616189618054758400, 4616189618054758400
+        .i64 4616189618054758400, 4616189618054758400, 0, 0
+        .i64 0, 4616189618054758400, 4616189618054758400, -4616189618054758400
+.data v
+        .i64 -4610560118520545280, -4613937818241073152, -4620693217682128896, 4602678819172646912
+        .i64 4609434218613702656, 4612811918334230528, 4615063718147915776, -4610560118520545280
+        .i64 -4613937818241073152, -4620693217682128896, 4602678819172646912, 4609434218613702656
+        .i64 4612811918334230528, 4615063718147915776, -4610560118520545280, -4613937818241073152
+        .i64 -4620693217682128896, 4602678819172646912, 4609434218613702656, 4612811918334230528
+        .i64 4615063718147915776, -4610560118520545280, -4613937818241073152, -4620693217682128896
+        .i64 4602678819172646912, 4609434218613702656, 4612811918334230528, 4615063718147915776
+        .i64 -4610560118520545280, -4613937818241073152, -4620693217682128896, 4602678819172646912
+.data t1
+        .zero 160
+.data t3
+        .zero 160
+.data t2
+        .zero 160

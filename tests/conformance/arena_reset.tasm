@@ -1,0 +1,118 @@
+; after a reset, alloc.arena zeroes the dirty part of what it hands back: objects written with
+; ones, a reset, then one at the same base (all dirty), one crossing the old high-water mark (part dirty), one
+; past it (clean), and sizes 7 and 9 over dirty bytes; each folded into a register. Three resets: three epochs.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 64
+        alloc.arena r2, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 8
+f1:
+        stx.64 r2, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f1
+        li   r1, 100
+        alloc.arena r3, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 12
+f2:
+        stx.64 r3, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f2
+        reset
+        li   r1, 64
+        alloc.arena r12, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r13, 0
+h3:
+        ldx.64 r10, r12, r9
+        mul  r13, r13, r11
+        add  r13, r13, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h3
+        li   r1, 160
+        alloc.arena r14, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 20
+        li   r15, 0
+h4:
+        ldx.64 r10, r14, r9
+        mul  r15, r15, r11
+        add  r15, r15, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        li   r1, 48
+        alloc.arena r16, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 6
+        li   r17, 0
+h5:
+        ldx.64 r10, r16, r9
+        mul  r17, r17, r11
+        add  r17, r17, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        li   r10, 4660
+        li   r9, 0
+        li   r8, 8
+f6:
+        stx.64 r12, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f6
+        li   r10, -7
+        li   r9, 0
+        li   r8, 20
+f7:
+        stx.64 r14, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f7
+        reset
+        li   r1, 7
+        alloc.arena r18, r1
+        li   r1, 9
+        alloc.arena r20, r1
+        ld.64 r21, r20, 1
+        li   r1, 200
+        alloc.arena r22, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 25
+        li   r23, 0
+h8:
+        ldx.64 r10, r22, r9
+        mul  r23, r23, r11
+        add  r23, r23, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h8
+        reset
+        li   r1, 16
+        alloc.arena r24, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 2
+        li   r25, 0
+h9:
+        ldx.64 r10, r24, r9
+        mul  r25, r25, r11
+        add  r25, r25, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h9
+        li   r2, 0
+        li   r3, 0
+        halt

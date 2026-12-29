@@ -1,0 +1,6 @@
+; host K stops the guest with trap 20 host, code K, at the host's
+; pc; nothing after it runs until the host resumes. No replies are given here.
+        li   r1, 7                 ; pc 0
+        host 42                    ; pc 1: stop, step 2
+        li   r2, 9                 ; not reached
+        halt

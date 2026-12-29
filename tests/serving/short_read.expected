@@ -1,0 +1,7 @@
+trap 0 none
+pc 7
+steps 8
+r0 6
+r3 64
+r10 6
+r11 1819043176

@@ -1,0 +1,30 @@
+; save/restore of a register a compiled loop has CACHED. r2 (A,
+; 64 bytes) is never written in the loop's region, so it is cached region-
+; wide; the callee saves r2, points it at B (16 bytes) and writes B[1]. ret
+; restores A, and the return door's stub re-guards it. If r2 came back as B,
+; iteration 2 would store at k = 16 and trap span.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; A
+        li   r1, 16
+        alloc.arena r3, r1       ; B
+        li   r4, 0
+        li   r5, 8
+        li   r7, 3
+        li   r9, 7
+loop:   shl  r8, r4, r7
+        stx.64 r2, r9, r8        ; A[i] = 7
+        call poke
+        addi r4, r4, 1
+        lt   r11, r4, r5
+        jnz  r11, loop
+        li   r8, 56
+        ldx.64 r12, r2, r8       ; A[7] = 7
+        li   r6, 8
+        ldx.64 r13, r3, r6       ; B[1] = 7, the last i
+        halt
+poke:   save r2, r2
+        mov  r2, r3
+        li   r6, 8
+        stx.64 r2, r4, r6        ; B[1] = i
+        ret

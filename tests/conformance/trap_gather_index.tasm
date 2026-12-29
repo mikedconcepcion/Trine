@@ -1,0 +1,113 @@
+; An out-of-range index TRAPS. Same program as verb_gather, with one index changed from 7 to 8 -- one past the
+; last valid element of an 8-element space.
+;
+; It traps in the PREPASS, before any value is read, which is why the hot
+; loop can carry no bounds branch at all.
+;
+; The reference values in the expectation are DERIVED, not captured. A
+; reference is off:32 | len:16 | gen:16 (TR_OFF/TR_LEN/TR_GEN), the arena is a
+; bump allocator whose first payload sits at offset 8 -- the 8 bytes before it
+; are the object's header -- and each allocation advances the pointer by
+; size + 8. So r2 is (off 8, len 32, gen 1), r3 is (48, 32, 1), and the two
+; 16-byte vectors advance by 24 apiece. Every value below can be recomputed
+; from that rule without running anything.
+;
+; Small and entirely by hand. 2 chunks x 4 rows = 8 values, data[i] = i+1
+; globally, and the indices reverse the order:
+;
+;   data   chunk0 = [1,2,3,4]   chunk1 = [5,6,7,8]
+;   index  chunk0 = [7,6,5,4]   chunk1 = [3,2,1,0]
+;   gathered      = 8,7,6,5,4,3,2,1   -> count 8, sum 36
+;
+; Reversal is deliberate: a kernel that ignored the index vector and summed
+; the data in place would produce the same 36, so the indices are chosen to be
+; a permutation the wrong implementation could not fake by accident. The
+; chunk-crossing part matters too — every index in chunk 0 lands in data chunk
+; 1 and vice versa, so an index->chunk decomposition that dropped the shift
+; would read the wrong chunk and give a different sum.
+;
+; The reference-holding registers are zeroed before halt. References encode
+; arena offsets, so leaving them in would make the expectation depend on
+; allocation layout — and expectations here are hand-computed, never captured.
+.mem 65536
+.entry main
+main:
+    li  r1, 32
+    alloc.arena r2, r1              ; data chunk 0
+    alloc.arena r3, r1              ; data chunk 1
+    alloc.arena r4, r1              ; index chunk 0
+    alloc.arena r5, r1              ; index chunk 1
+    li  r6, 16
+    alloc.arena r7, r6              ; data vector  (2 references)
+    alloc.arena r8, r6              ; index vector (2 references)
+    alloc.arena r9, r6              ; destination: count, then sum
+
+    li  r10, 1
+    st.64 r2, r10, 0
+    li  r10, 2
+    st.64 r2, r10, 8
+    li  r10, 3
+    st.64 r2, r10, 16
+    li  r10, 4
+    st.64 r2, r10, 24
+    li  r10, 5
+    st.64 r3, r10, 0
+    li  r10, 6
+    st.64 r3, r10, 8
+    li  r10, 7
+    st.64 r3, r10, 16
+    li  r10, 8
+    st.64 r3, r10, 24
+
+    li  r10, 8
+    st.64 r4, r10, 0
+    li  r10, 6
+    st.64 r4, r10, 8
+    li  r10, 5
+    st.64 r4, r10, 16
+    li  r10, 4
+    st.64 r4, r10, 24
+    li  r10, 3
+    st.64 r5, r10, 0
+    li  r10, 2
+    st.64 r5, r10, 8
+    li  r10, 1
+    st.64 r5, r10, 16
+    li  r10, 0
+    st.64 r5, r10, 24
+
+    st.64 r7, r2, 0
+    st.64 r7, r3, 8
+    st.64 r8, r4, 0
+    st.64 r8, r5, 8
+
+    li  r11, 64
+    alloc.arena r12, r11
+    li  r13, 6
+    st.16 r12, r13, 0               ; kind = TV_GATHER
+    li  r13, 2
+    st.16 r12, r13, 2               ; acc  = TA_I64
+    li  r13, 8
+    st.32 r12, r13, 4               ; quantity = 8 gathers
+    st.64 r12, r9, 8                ; REF0 = destination
+    st.64 r12, r8, 16               ; REF1 = index vector
+    st.64 r12, r7, 24               ; REF2 = data vector
+    li  r13, 2
+    st.64 r12, r13, 40              ; P1 = nchunk
+    li  r13, 4
+    st.64 r12, r13, 48              ; P2 = rows, a power of two
+
+    vop r12
+
+    ld.64 r20, r9, 0                ; count -> 8
+    ld.64 r21, r9, 8                ; sum   -> 36
+
+    li  r2, 0
+    li  r3, 0
+    li  r4, 0
+    li  r5, 0
+    li  r7, 0
+    li  r8, 0
+    li  r9, 0
+    li  r12, 0
+    halt

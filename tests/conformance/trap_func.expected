@@ -1,0 +1,4 @@
+trap 19 func
+pc 1
+steps 2
+r1 1

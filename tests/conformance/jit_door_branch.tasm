@@ -1,0 +1,21 @@
+; the use is reached from the door only through a taken forward branch; falling through reaches `ret`
+; first. The door must check r5 (stale): trap gen at the load (an arena object's generation is its epoch). Under
+; TRINE_JIT_CTL_GUARD_NOBRANCH (uses do not propagate along branches) the cached base reads the old object: 7.
+.mem 65536
+        li   r1, 64
+        alloc.arena r6, r1          ; r6: its epoch ends at the reset
+        reset
+        alloc.arena r5, r1          ; r5: the same offset, the new epoch
+        call body                   ; compiled from here
+        halt
+body:   li   r7, 7
+        st.64 r5, r7, 0             ; r5 is used in the region and never written in it: every door may check it
+        call spoil
+        li   r8, 1                  ; the door
+        jnz  r8, use
+        ret
+use:    ld.64 r9, r5, 0             ; the use: trap gen (an arena object's generation is its epoch)
+        ret
+        reset                       ; never run: ends the region, so spoil's write is outside it
+spoil:  mov  r5, r6                 ; r5 = the stale reference; spoil touches no memory, so r12-r14 survive
+        ret

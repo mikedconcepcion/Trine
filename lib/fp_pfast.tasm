@@ -1,0 +1,60 @@
+; lib/fp_pfast.tasm: lib/fp_print.tasm's fast paths, on an engine with floats. An integer-only engine
+; joins lib/fp_pnofast.tasm instead, which always takes the general method. Self-contained: a program that prints
+; but does not read numbers needs no lib/fp_read.tasm.
+; lib/fp_print.tasm's fast paths. When m's low 29 bits are 0 (a binary32's 24 bits or fewer) and
+; 0 <= q <= 12 (5^q in 28 bits), X = v 10^q is exact in binary64; below 2^52, adding 2^52 rounds it to an integer,
+; ties to even, and the sum's bits less 2^52's are that integer (SPEC 1.1).
+; Each is called and returns r0 0 (take the general method), 1 (r17 D) or 2 (k was one low); changes r0, r16, r17.
+fp_gfast:                               ; r1 |v|, r6 m, r18 q, r2 P
+        ldc  r0, 0x1FFFFFFF
+        and  r16, r6, r0
+        jnz  r16, fp_pf0
+        li   r0, 12                     ; ctl:FAST_WIDE
+        ltu  r16, r0, r18
+        jnz  r16, fp_pf0                ; q < 0 or q > 12
+        ldd  r16, fp_pp10
+        li   r0, 3
+        shl  r0, r18, r0
+        ldx.64 r17, r16, r0
+        fmul r17, r1, r17               ; X, exact
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r16, r16, r0             ; 10^P
+        leu  r0, r16, r17
+        jnz  r0, fp_pf2                 ; X >= 10^P: k one low
+        ldc  r0, 0x4330000000000000     ; 2^52
+        leu  r16, r0, r17
+        jnz  r16, fp_pf0
+        fadd r17, r17, r0
+        sub  r17, r17, r0
+        li   r0, 1
+        ret
+fp_pf2: li   r0, 2
+        ret
+fp_ffast:                               ; r1 |v|, r6 m, r2 N -> 1 and r17 D = v 10^N rounded, or 0
+        ldc  r0, 0x1FFFFFFF
+        and  r16, r6, r0
+        jnz  r16, fp_pf0
+        ldd  r16, fp_pp10
+        li   r0, 3
+        shl  r0, r2, r0
+        ldx.64 r17, r16, r0
+        fmul r17, r1, r17               ; X = v 10^N, exact (N <= 9)
+        ldc  r0, 0x4330000000000000
+        leu  r16, r0, r17
+        jnz  r16, fp_pf0
+        fadd r17, r17, r0
+        sub  r17, r17, r0
+        li   r0, 1
+        ret
+fp_pf0: li   r0, 0
+        ret
+
+; 10^0 .. 10^22 as binary64, each exact.
+.data fp_pp10
+        .i64 0x3FF0000000000000, 0x4024000000000000, 0x4059000000000000, 0x408F400000000000
+        .i64 0x40C3880000000000, 0x40F86A0000000000, 0x412E848000000000, 0x416312D000000000
+        .i64 0x4197D78400000000, 0x41CDCD6500000000, 0x4202A05F20000000, 0x42374876E8000000
+        .i64 0x426D1A94A2000000, 0x42A2309CE5400000, 0x42D6BCC41E900000, 0x430C6BF526340000
+        .i64 0x4341C37937E08000, 0x4376345785D8A000, 0x43ABC16D674EC800, 0x43E158E460913D00
+        .i64 0x4415AF1D78B58C40, 0x444B1AE4D6E2EF50, 0x4480F0CF064DD592

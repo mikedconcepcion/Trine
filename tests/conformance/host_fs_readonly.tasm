@@ -1,0 +1,18 @@
+;;flags --grant dir:tests/hostfs
+; a write-mode OPEN in a read-only grant is DENIED (-1), and nothing
+; is created. A directory handle is not readable either (BAD_HANDLE -2).
+.data path
+        .ascii "out.txt"
+.data buf
+        .zero 4
+        li   r1, 3                 ; pc 0
+        ldd  r2, path              ; pc 1
+        li   r3, 7                 ; pc 2
+        li   r4, 1                 ; pc 3: write
+        host 7                     ; pc 4: DENIED -1
+        mov  r10, r0               ; pc 5
+        ldd  r2, buf               ; pc 6
+        li   r3, 4                 ; pc 7
+        host 1                     ; pc 8: READ from the directory handle: -2
+        li   r2, 0                 ; pc 9
+        halt                       ; pc 10

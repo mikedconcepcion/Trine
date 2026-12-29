@@ -1,0 +1,25 @@
+;;needs float
+; the NaN results that are NOT the canonical 0x7FF8000000000000, pinned,
+; as SPEC 4.9 now names them. fneg flips the sign bit of whatever it is given, a NaN too. vmin.f64 and vmax.f64
+; return an element with its bits unchanged, and in totalOrder a NaN with its sign set is below everything, one
+; with it clear above everything. An arithmetic instruction given the same values still answers the canonical NaN.
+.mem 65536
+    ldc r1, 9221120237041090560     ; 0x7FF8000000000000, the canonical NaN
+    fneg r2, r1                     ; r2 = 0xFFF8000000000000 = -2251799813685248
+    li r3, 24
+    alloc.arena r4, r3              ; three elements
+    ldc r6, 4607182418800017408     ; 1.0
+    st.64 r4, r6, 0
+    ldc r6, 9221120237041090851     ; 0x7FF8000000000123: a NaN with a payload, sign clear
+    st.64 r4, r6, 8
+    ldc r6, -2251799813684138       ; 0xFFF8000000000456: a NaN with a payload, sign set
+    st.64 r4, r6, 16
+    li r5, 0
+    li r7, 3
+    vmin.f64 r8, r4, r7             ; r8 = 0xFFF8000000000456, as stored
+    vmax.f64 r9, r4, r7             ; r9 = 0x7FF8000000000123, as stored
+    ld.64 r10, r4, 8
+    ld.64 r11, r4, 16
+    fadd r12, r10, r11              ; arithmetic on them: the canonical NaN
+    fmul r13, r2, r2                ; and on fneg's result
+    halt

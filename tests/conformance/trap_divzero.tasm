@@ -1,0 +1,4 @@
+    li  r1, 10
+    li  r2, 0
+    div r3, r1, r2
+    halt

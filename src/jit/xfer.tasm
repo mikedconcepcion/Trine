@@ -1,0 +1,321 @@
+; ---- stage 2's handlers: jit_emit.c's div, mod, rlen, slice, ldd, call, ret, tail, callx, tailx, save
+; Called by KIND with the word's fields in r24-r29 (main.tasm). A transfer counts the block before it, checks, then
+; counts itself (jit_emit.c says why); its trap blocks count one step, the transfer's own.
+
+k_div:  mov  r1, r28                    ; rax = rB, rcx = rC; divisor 0 traps; INT64_MIN / -1 traps; cqo; idiv
+        call ld_a
+        mov  r1, r29
+        call ld_c
+        ldc  r1, 0xC98548               ; test rcx, rcx
+        li   r2, 3
+        call ebn
+        li   r1, 0x85
+        li   r2, 2                      ; div-by-zero
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ldc  r1, 0x850FFFF98348         ; cmp rcx, -1; jne
+        li   r2, 6
+        call ebn
+        mov  r30, r44
+        li   r1, 0
+        call e32
+        li   r1, 0xBA48                 ; movabs rdx, INT64_MIN
+        li   r2, 2
+        call ebn
+        ldc  r1, 0x8000000000000000
+        li   r2, 8
+        call ebn
+        ldc  r1, 0xD03948               ; cmp rax, rdx
+        li   r2, 3
+        call ebn
+        li   r1, 0x85
+        li   r2, 3                      ; div-overflow
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        mov  r1, r30
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0xF9F7489948           ; cqo; idiv rcx
+        li   r2, 5
+        call ebn
+        ldx.8 r16, r57, r24
+        jnz  r16, kd_mod
+        mov  r1, r27
+        jmp  st_a
+kd_mod: li   r1, 2                      ; mov [rbx + 8 a], rdx
+        mov  r2, r27
+        jmp  str
+
+k_rlen: mov  r1, r28                    ; shr rax, 32; movzx eax, ax
+        call ld_a
+        ldc  r1, 0xC0B70F20E8C148
+        li   r2, 7
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+
+k_slice: mov r1, r28                    ; rcx = rB, rdx = rC; rC above the length traps; the length replaced
+        call ld_c
+        li   r1, 2
+        mov  r2, r29
+        call ldr
+        ldd  r1, t_slice1
+        call ebi
+        li   r1, 0x86
+        li   r2, 13                     ; slice
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ldc  r1, 0xFFFF0000FFFFFFFF
+        call movabs_a
+        ldd  r1, t_slice2
+        call ebi
+        mov  r1, r27
+        jmp  st_a
+
+k_ldd:  ldc  r1, 0x808B4848478B48       ; mov rax,[rdi+dref]; mov rax,[rax+8k]
+        li   r2, 7
+        call ebn
+        li   r16, 14
+        shr  r1, r25, r16
+        ldc  r16, 0x3FFFF
+        and  r1, r1, r16
+        shl  r1, r1, r38
+        call e32
+        mov  r1, r27
+        jmp  st_a
+
+; kpush: the call stack's push of pc + 1 (rcx the depth's place, edx the depth)
+kpush:  ldd  r1, t_push
+        call ebi
+        addi r1, r26, 1
+        call e32
+        ldc  r1, 0x1189C2FF             ; inc edx; mov [rcx], edx
+        li   r2, 4
+        jmp  ebn
+; kdepth: cmp edx, [rdi+depth] (the VM's), and its call-depth trap
+kdepth: ldc  r1, 0x78573B              ; ctl:DEPTH
+        li   r2, 3
+        call ebn
+        li   r1, 0x82
+        li   r2, 4                      ; call-depth
+        mov  r3, r26
+        li   r4, 1
+        jmp  check_or_trap
+; kgo: r30 a target: in the region a jmp to fix, else mov eax, target and the chain
+kgo:    call in_region
+        jz   r0, kg_out
+        mov  r1, r30                    ; the callee's door guards, inline, then its lbl_pre
+        call door_guards
+        li   r1, 0xE9
+        call e8
+        mov  r1, r44
+        mov  r2, r30
+        call bfix_add
+        li   r1, 0
+        jmp  e32
+kg_out: mov  r1, r30
+        jmp  branch_out
+
+k_call: li   r16, 14
+        sar  r16, r25, r16
+        add  r30, r26, r16
+        addi r1, r61, -1
+        call add_steps
+        li   r61, 0
+        ldd  r1, t_csp
+        call ebi
+        call kdepth
+        li   r1, 1
+        call add_steps
+        call kpush
+        jmp  kgo
+
+k_ret:  addi r1, r61, -1                ; an empty stack ends the run (frame 0's saved registers put back first)
+        call add_steps
+        li   r61, 0
+        ldd  r1, t_csp
+        call ebi
+        ldc  r1, 0x840FD285             ; test edx, edx; jz: the halt is after the region's exits
+        li   r2, 4
+        call ebn
+        mov  r30, r44
+        li   r1, 0
+        call e32
+        li   r1, 1
+        call add_steps
+        call emit_restore_hot
+        mov  r31, r0
+        mov  r32, r1
+        ld.64 r33, r62, 2280            ; the ret's four words: the jz, the pc, the jnz, where to come back
+        li   r16, 2
+        shl  r34, r33, r16
+        ld.64 r1, r62, 2272
+        mov  r2, r34
+        mov  r3, r30
+        call put32
+        ld.64 r1, r62, 2272
+        addi r2, r34, 1
+        mov  r3, r26
+        call put32
+        ld.64 r1, r62, 2272
+        addi r2, r34, 2
+        mov  r3, r31
+        call put32
+        ld.64 r1, r62, 2272
+        addi r2, r34, 3
+        mov  r3, r32
+        call put32
+        addi r33, r33, 1
+        st.64 r62, r33, 2280
+        ldd  r1, t_pop
+        call ebi
+        jmp  emit_chain
+
+k_tail: li   r16, 14
+        sar  r16, r25, r16
+        add  r30, r26, r16
+        mov  r1, r61
+        call add_steps
+        li   r61, 0
+        ldd  r1, t_csp
+        call ebi
+        call emit_restore
+        jmp  kgo
+
+k_callx: addi r1, r61, -1               ; the index checked against the table; its entry from the table's address
+        call add_steps
+        li   r61, 0
+        ldx.8 r31, r57, r24             ; 1 callx, 0 tailx
+        mov  r1, r27
+        call ld_a
+        li   r1, 0x3D48                 ; cmp rax, n_funcs
+        li   r2, 2
+        call ebn
+        ld.64 r1, r62, 40
+        call e32
+        li   r1, 0x82
+        li   r2, 19                     ; func
+        mov  r3, r26
+        li   r4, 1
+        call check_or_trap
+        ldd  r1, t_csp
+        call ebi
+        jz   r31, kx_1
+        call kdepth
+kx_1:   li   r1, 1
+        call add_steps
+        li   r1, 0xB949                 ; movabs r9, the table
+        li   r2, 2
+        call ebn
+        ld.64 r1, r62, 32
+        li   r2, 8
+        call ebn
+        ldc  r1, 0x81048B41             ; mov eax, [r9+rax*4]
+        li   r2, 4
+        call ebn
+        jz   r31, kx_t
+        call kpush
+        jmp  emit_chain
+kx_t:   li   r1, 0x50                   ; push rax; the restore; pop rax
+        call e8
+        call emit_restore
+        li   r1, 0x58
+        call e8
+        jmp  emit_chain
+
+k_save: sub  r30, r28, r27              ; n = b - a + 1, unrolled; no area: the interpreter saves
+        addi r30, r30, 1
+        addi r1, r61, -1
+        call add_steps
+        li   r61, 0
+        ldd  r1, t_save1
+        call ebi
+        mov  r31, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_save2
+        call ebi
+        li   r1, 0x84
+        li   r2, 18                     ; save: this frame saved already
+        mov  r3, r26
+        li   r4, 1
+        call check_or_trap
+        ldc  r1, 0x3D018B               ; mov eax, [rcx]; cmp eax, room
+        li   r2, 3
+        call ebn
+        li   r1, 16384
+        sub  r1, r1, r30
+        call e32
+        li   r1, 0x86
+        li   r2, 18                     ; save: no room
+        mov  r3, r26
+        li   r4, 1
+        call check_or_trap
+        li   r32, 0
+ks_l:   lt   r16, r32, r30
+        jz   r16, ks_e
+        add  r16, r27, r32              ; mov r9, [rbx + 8 (a + k)]
+        li   r17, 27
+        shl  r16, r16, r17
+        ldc  r1, 0x8B8B4C
+        or   r1, r1, r16
+        li   r2, 7
+        call ebn
+        ldc  r1, 0xC18C894C             ; mov [rcx+rax*8+val+8k], r9
+        li   r2, 4
+        call ebn
+        shl  r16, r32, r38
+        li   r1, 8                      ; SAVE_VAL
+        add  r1, r1, r16
+        call e32
+        addi r32, r32, 1
+        jmp  ks_l
+ks_e:   li   r1, 0x05                   ; add eax, n; mov [rcx], eax; mov word [rcx+rdx*2+range], n << 8 | a
+        call e8
+        mov  r1, r30
+        call e32
+        li   r1, 0x0189
+        li   r2, 2
+        call ebn
+        ldc  r1, 0x5184C766
+        li   r2, 4
+        call ebn
+        ldc  r1, 131080                 ; SAVE_RANGE
+        call e32
+        mov  r1, r27
+        call e8
+        mov  r1, r30
+        call e8
+        li   r1, 1
+        call add_steps
+        li   r1, 0xE9
+        call e8
+        mov  r32, r44
+        li   r1, 0
+        call e32
+        mov  r1, r31
+        mov  r2, r44
+        call poke_rel
+        mov  r1, r26
+        call exit_to
+        mov  r1, r32
+        mov  r2, r44
+        jmp  poke_rel
+
+.data t_slice1                  ; mov rax, rcx; shr rax, 32; movzx eax, ax; cmp rdx, rax
+.byte 0x48, 0x89, 0xC8, 0x48, 0xC1, 0xE8, 0x20, 0x0F, 0xB7, 0xC0, 0x48, 0x39, 0xC2
+.data t_slice2                  ; and rax, rcx; shl rdx, 32; or rax, rdx
+.byte 0x48, 0x21, 0xC8, 0x48, 0xC1, 0xE2, 0x20, 0x48, 0x09, 0xD0
+.data t_csp                     ; mov rcx,[rdi+csp]; mov edx,[rcx]
+.byte 0x48, 0x8B, 0x4F, 0x20, 0x8B, 0x11
+.data t_push                    ; mov r8,[rdi+cstack]; mov dword [r8+rdx*4], ...
+.byte 0x4C, 0x8B, 0x47, 0x28, 0x41, 0xC7, 0x04, 0x90
+.data t_pop                     ; dec edx; mov [rcx], edx; mov r8,[rdi+cstack]; mov eax,[r8+rdx*4]
+.byte 0xFF, 0xCA, 0x89, 0x11, 0x4C, 0x8B, 0x47, 0x28, 0x41, 0x8B, 0x04, 0x90
+.data t_save1                   ; mov rcx,[rdi+save]; test rcx,rcx; jz
+.byte 0x48, 0x8B, 0x4F, 0x40, 0x48, 0x85, 0xC9, 0x0F, 0x84
+.data t_save2                   ; mov r8,[rdi+csp]; mov edx,[r8]; cmp word [rcx+rdx*2+range], 0
+.byte 0x4C, 0x8B, 0x47, 0x20, 0x41, 0x8B, 0x10, 0x66, 0x83, 0xBC, 0x51, 0x08, 0x00, 0x02, 0x00, 0x00

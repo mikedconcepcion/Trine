@@ -1,0 +1,58 @@
+; copy: a forward copy, overlap both ways within one object, n = 0 at the spans' ends, a copy ending
+; exactly at its span's end, and the step rule 1 + ceil(n / 64). Expected values are worked from the definition
+; (memmove: as if through a temporary), never captured.
+.mem 4096
+        li   r1, 64
+        alloc.arena r10, r1             ; A, 64 bytes: A[i] = i + 1
+        alloc.arena r12, r1             ; B, 64 bytes of zero
+        li   r2, 0
+        li   r4, 64
+fill:   addi r3, r2, 1
+        stx.8 r10, r3, r2
+        addi r2, r2, 1
+        lt   r5, r2, r4
+        jnz  r5, fill
+        li   r11, 3                     ; 1. B[5..25) = A[3..23): 20 bytes, 2 steps
+        li   r13, 5
+        li   r6, 20
+        copy r12, r10, r6
+        ld.64 r20, r12, 0
+        ld.64 r21, r12, 24
+        mov  r16, r10                   ; 2. within A, upward and overlapping: A[10..50) = A[0..40)
+        li   r17, 10
+        li   r11, 0
+        li   r6, 40
+        copy r16, r10, r6
+        ld.64 r22, r10, 8
+        ld.64 r23, r10, 48
+        li   r17, 0                     ; 3. within A, downward and overlapping: A[0..30) = A[20..50)
+        li   r11, 20
+        li   r6, 30
+        copy r16, r10, r6
+        ld.64 r24, r10, 0
+        ld.64 r25, r10, 24
+        li   r11, 64                    ; 4. n = 0 with both offsets at their spans' ends: runs, 1 step
+        li   r13, 64
+        li   r6, 0
+        copy r12, r10, r6
+        li   r11, 0                     ; 5. B[0..64) = A[0..64): ends exactly at both ends, 2 steps
+        li   r13, 0
+        copy r12, r10, r4
+        ld.64 r26, r12, 56
+        li   r1, 130                    ; 6. 65 bytes cost 3 steps: C[65..130) = C[0..65), C[64] = 127 first
+        alloc.arena r30, r1
+        li   r7, 127
+        st.8 r30, r7, 64
+        mov  r32, r30
+        li   r33, 65
+        li   r31, 0
+        li   r6, 65
+        copy r32, r30, r6
+        ld.8 r27, r30, 129
+        ld.8 r28, r30, 64
+        li   r10, 0                     ; the references cleared, so the dump shows only values
+        li   r12, 0
+        li   r16, 0
+        li   r30, 0
+        li   r32, 0
+        halt

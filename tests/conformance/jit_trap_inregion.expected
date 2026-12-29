@@ -1,0 +1,9 @@
+trap 1 user
+code 5
+pc 8
+steps 45
+r1 7
+r2 7
+r3 28
+r5 12
+r6 100

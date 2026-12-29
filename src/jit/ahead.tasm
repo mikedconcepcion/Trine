@@ -1,0 +1,13 @@
+
+k_ahd:  mov  r1, r27
+        call ld_a
+        ldc  r1, 0xC089                 ; mov eax, eax: the offset field   ; ctl:AHEADB
+        li   r2, 2
+        call ebn
+        li   r1, 0x03                   ; add rax, rB
+        mov  r2, r28
+        call alu_a
+        mov  r1, r29
+        call ld_c
+        ldd  r1, ah_blk
+        jmp  ebi

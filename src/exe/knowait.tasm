@@ -1,0 +1,4 @@
+; src/exe/knowait.tasm: WAIT in K with requests when the program never asks for it,
+; joined after knofile.tasm in place of kwait.tasm. The builder joins kwait.tasm whenever a program's words ask for
+; request 10 or 11 (a host request's number is in its word), so this is not reached; if it were, the run would end.
+kv_wt:  jmp  kend

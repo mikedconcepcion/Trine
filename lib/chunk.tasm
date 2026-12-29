@@ -1,0 +1,228 @@
+; lib/chunk.tasm: arrays past Trine's 65,534-byte object, as a directory of 32 KiB chunks (Memory M2).
+;
+;   ch_new    r1 bytes -> r0 a directory with every chunk made. Allocations are zeroed, so the array starts at 0.
+;   ch_lazy   r1 bytes -> r0 a directory with no chunk made: a put makes its chunk, a get from one not made is 0.
+;   ch_get8, ch_get16, ch_get32, ch_get64   r1 a directory, r2 an element's index -> r0 its value, zero-extended
+;   ch_gets8, ch_gets16, ch_gets32          the same, sign-extended
+;   ch_put8, ch_put16, ch_put32, ch_put64   r1 a directory, r2 an element's index, r3 the value (its low bits)
+;   ch_at     r1 a directory, r2 a byte's offset -> r0 its chunk (made, when lazy), r1 the offset in it, r2 the
+;             bytes left in that chunk: for a loop that walks the array a chunk at a time
+;   ch_bytes  r1 a directory -> r0 its capacity in bytes, whole chunks
+;
+; A directory is an object of 8-byte chunk references, one a chunk; chunks are allocated by alloc.arena, so a reset
+; frees them. A directory holds at most 8,191 chunks: 268,402,688 bytes. Past that ch_new and ch_lazy trap at the
+; directory's allocation, and an element past the capacity traps span at the directory's load, as an object's would.
+; An element never straddles two chunks: 32,768 is a multiple of every width.
+;
+; Use the gets and puts for scattered elements, ch_at for a run.
+;
+; Registers (SPEC 4.6, narrowed for a library): only r0-r7 and r16-r31 change; r8-r15 and r32-r63 never do.
+
+ch_new:
+        call ch_lazy
+        rlen r3, r0                     ; 8 bytes a chunk
+        li   r4, 0
+        li   r5, 32768
+chn_l:  lt   r16, r4, r3
+        jz   r16, chn_d
+        alloc.arena r6, r5
+        stx.64 r0, r6, r4
+        addi r4, r4, 8
+        jmp  chn_l
+chn_d:  ret
+
+ch_lazy:
+        li   r16, 32767                 ; ceil(bytes / 32,768) chunks, at least one
+        add  r16, r1, r16
+        li   r17, 15
+        shr  r16, r16, r17
+        jnz  r16, cl_1
+        li   r16, 1
+cl_1:   li   r17, 3
+        shl  r16, r16, r17
+        alloc.arena r0, r16
+        ret
+
+ch_at:
+        li   r17, 15
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r0, r1, r16
+        jnz  r0, ca_1
+        li   r17, 32768
+        alloc.arena r0, r17
+        stx.64 r1, r0, r16
+ca_1:   li   r17, 32767
+        and  r1, r2, r17
+        li   r17, 32768
+        sub  r2, r17, r1
+        ret
+
+ch_bytes:
+        rlen r0, r1
+        li   r17, 12                    ; 32,768 bytes for each 8 of the directory
+        shl  r0, r0, r17
+        ret
+
+ch_get8:
+        li   r17, 15
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, g8_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.8 r0, r16, r17
+        li   r17, 255
+        and  r0, r0, r17
+g8_d:   ret
+ch_gets8:
+        li   r17, 15
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, gs8_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.8 r0, r16, r17
+gs8_d:  ret
+ch_get16:
+        li   r17, 14
+        shr  r16, r2, r17
+        add  r2, r2, r2
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, g16_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.16 r0, r16, r17
+        li   r17, 65535
+        and  r0, r0, r17
+g16_d:  ret
+ch_gets16:
+        li   r17, 14
+        shr  r16, r2, r17
+        add  r2, r2, r2
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, gs16_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.16 r0, r16, r17
+gs16_d: ret
+ch_get32:
+        li   r17, 13
+        shr  r16, r2, r17
+        li   r17, 2
+        shl  r2, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, g32_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.32 r0, r16, r17
+        ldc  r17, 0xFFFFFFFF
+        and  r0, r0, r17
+g32_d:  ret
+ch_gets32:
+        li   r17, 13
+        shr  r16, r2, r17
+        li   r17, 2
+        shl  r2, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, gs32_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.32 r0, r16, r17
+gs32_d: ret
+ch_get64:
+        li   r17, 12                    ; ctl:CHWRAP
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r2, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r1, r16
+        li   r0, 0
+        jz   r16, g64_d
+        li   r17, 32767
+        and  r17, r2, r17
+        ldx.64 r0, r16, r17
+g64_d:  ret
+
+; ---- the puts: as the gets, and a chunk not made is made first ----
+ch_put8:
+        li   r17, 15
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r18, r1, r16
+        jnz  r18, p8_1
+        li   r17, 32768
+        alloc.arena r18, r17
+        stx.64 r1, r18, r16
+p8_1:   li   r17, 32767
+        and  r17, r2, r17
+        stx.8 r18, r3, r17
+        ret
+ch_put16:
+        li   r17, 14
+        shr  r16, r2, r17
+        add  r2, r2, r2
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r18, r1, r16
+        jnz  r18, p16_1
+        li   r17, 32768
+        alloc.arena r18, r17
+        stx.64 r1, r18, r16
+p16_1:  li   r17, 32767
+        and  r17, r2, r17
+        stx.16 r18, r3, r17
+        ret
+ch_put32:
+        li   r17, 13
+        shr  r16, r2, r17
+        li   r17, 2
+        shl  r2, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r18, r1, r16
+        jnz  r18, p32_1
+        li   r17, 32768
+        alloc.arena r18, r17
+        stx.64 r1, r18, r16
+p32_1:  li   r17, 32767
+        and  r17, r2, r17
+        stx.32 r18, r3, r17
+        ret
+ch_put64:
+        li   r17, 12
+        shr  r16, r2, r17
+        li   r17, 3
+        shl  r2, r2, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r18, r1, r16
+        jnz  r18, p64_1
+        li   r17, 32768
+        alloc.arena r18, r17
+        stx.64 r1, r18, r16
+p64_1:  li   r17, 32767
+        and  r17, r2, r17
+        stx.64 r18, r3, r17
+        ret

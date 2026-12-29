@@ -1,0 +1,3 @@
+; save names a range; an empty one is an assembly error
+        save r5, r3
+        halt

@@ -1,0 +1,220 @@
+; src/exe/kpend.tasm: a watch's set of paths that may have changed, as host/watch.c's
+; tsh_pend_* keep it, joined after kwatch.tasm (the watch's state: its header). Only paths a guest could open
+; (kpchk) are kept, at most 65,536; past that, or past the budget (klist.tasm's klal, where watch.c's malloc
+; fails), too much changed and a READ gives "*". A path is an entry as a listing's are (+17 on), with a '\n' after
+; it: no path holds a byte below 0x20, so the entries sort as their paths do (ktext.tasm's klsort, strcmp's
+; order), and each is a line as it stands.
+
+.data kp_star
+.ascii "*\n"
+
+; kpadd: the path in k_fs +56 (r1 bytes) added to the watch r32's set (tsh_pend_add). Uses r0-r12, r16-r31.
+kpadd:  ld.64 r16, r32, 48
+        jnz  r16, kpa_r
+        jz   r1, kpa_r
+        mov  r8, r1
+        mov  r2, r1
+        ld.64 r1, r63, 56
+        call kpchk
+        jnz  r0, kpa_r
+        ld.64 r2, r32, 40
+        ldc  r16, 65536
+        eq   r17, r2, r16
+        jnz  r17, kpover
+        ld.64 r1, r32, 32
+        jnz  r1, kpa_e
+        li   r1, 0
+        call kixmk
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kpover
+        st.64 r32, r0, 32
+kpa_e:  addi r1, r8, 18
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kpover
+        mov  r3, r0
+        ld.64 r20, r63, 56
+        li   r21, 0
+kpa_c:  lt   r17, r21, r8
+        jz   r17, kpa_n
+        ldx.8 r16, r20, r21
+        addi r17, r21, 17
+        stx.8 r3, r16, r17
+        addi r21, r21, 1
+        jmp  kpa_c
+kpa_n:  addi r17, r8, 17
+        li   r16, 10
+        stx.8 r3, r16, r17
+        ld.64 r1, r32, 32
+        ld.64 r2, r32, 40
+        call kixpush
+        jnz  r0, kpa_f
+        ld.64 r2, r32, 40
+        addi r2, r2, 1
+        st.64 r32, r2, 40
+kpa_r:  ret
+kpa_f:  mov  r1, r3
+        call klfr
+        jmp  kpover
+
+; kpover: too much changed (tsh_pend_over): the set emptied, a READ gives "*". Uses r0-r12, r16-r17.
+kpover: call kpfree
+        li   r16, 1
+        st.64 r32, r16, 48
+        ret
+
+; kpfree: the watch r32's set freed: its entries and its index. Uses r0-r12, r16-r17.
+kpfree: ld.64 r10, r32, 32
+        jz   r10, kpf_r
+        ld.64 r9, r32, 40
+        li   r11, 0
+        call kldrop
+        li   r16, 0
+        st.64 r32, r16, 32
+        st.64 r32, r16, 40
+kpf_r:  ret
+
+; kphas: r0 1 if the watch r32 has something to READ (tsh_pend_has), else 0. Uses r16.
+kphas:  ld.64 r0, r32, 48
+        jnz  r0, kph_r
+        ld.64 r0, r32, 40
+        li   r16, 0
+        lt   r0, r16, r0
+kph_r:  ret
+
+; kpread: READ on the watch r32 once its events are in (tsh_pend_read): its buffer's offset in P's memory and the
+; count at its +80 and +120 -> r1 "*\n" if too much changed; else its paths sorted and once each, as many whole
+; lines as fit, the rest kept; 0 if there are none; BAD_REQUEST if not even one fits. Past the budget for the sort,
+; too much changed.
+kpread: ld.64 r33, r32, 80
+kpr_0:  ld.64 r16, r32, 48
+        jz   r16, kpr_n
+        ld.64 r16, r32, 120
+        li   r17, 2
+        lt   r17, r16, r17
+        jnz  r17, kv_bad
+        li   r1, 0                      ; COPY "*\n", K to P
+        ldd  r2, kp_star
+        ldc  r16, 0xFFFFFFFF
+        and  r2, r2, r16
+        li   r3, 1
+        mov  r4, r33
+        li   r5, 2
+        host 3
+        li   r16, 0
+        st.64 r32, r16, 48
+        li   r1, 2
+        ret
+kpr_n:  ld.64 r9, r32, 40
+        jz   r9, kv_0
+        ld.64 r10, r32, 32
+        mov  r39, r32
+        call klsort
+        mov  r32, r39
+        ld.64 r33, r32, 80
+        jz   r0, kpr_s
+        call kpover
+        jmp  kpr_0
+kpr_s:  st.64 r32, r10, 32
+        mov  r1, r11
+        call kixfree
+        ld.64 r9, r32, 40               ; once each: r12 read, r13 kept
+        ld.64 r10, r32, 32
+        li   r12, 0
+        li   r13, 0
+kpr_d:  lt   r17, r12, r9
+        jz   r17, kpr_o
+        mov  r1, r10
+        mov  r2, r12
+        call kixg
+        mov  r14, r0
+        jz   r13, kpr_k
+        mov  r1, r10
+        addi r2, r13, -1
+        call kixg
+        mov  r1, r0
+        mov  r2, r14
+        call kncmp
+        jnz  r0, kpr_k
+        mov  r1, r14
+        call klfr
+        jmp  kpr_e
+kpr_k:  mov  r1, r10
+        mov  r2, r13
+        mov  r3, r14
+        call kixs
+        addi r13, r13, 1
+kpr_e:  addi r12, r12, 1
+        jmp  kpr_d
+kpr_o:  st.64 r32, r13, 40
+        ld.64 r34, r32, 120             ; whole lines while they fit: r12 the bytes, r14 the lines
+        li   r12, 0
+        li   r14, 0
+kpr_l:  lt   r17, r14, r13
+        jz   r17, kpr_m
+        mov  r1, r10
+        mov  r2, r14
+        call kixg
+        mov  r15, r0
+        rlen r16, r15
+        addi r35, r16, -17
+        add  r17, r12, r35
+        lt   r17, r34, r17
+        jnz  r17, kpr_m
+        li   r1, 0                      ; COPY the line, K to P
+        ldc  r17, 0xFFFFFFFF
+        and  r2, r15, r17
+        addi r2, r2, 17
+        li   r3, 1
+        add  r4, r33, r12
+        mov  r5, r35
+        host 3
+        add  r12, r12, r35
+        mov  r1, r15
+        call klfr
+        addi r14, r14, 1
+        jmp  kpr_l
+kpr_m:  jz   r14, kv_bad
+        li   r15, 0                     ; the rest moved to the front
+kpr_v:  add  r2, r14, r15
+        lt   r17, r2, r13
+        jz   r17, kpr_z
+        mov  r1, r10
+        call kixg
+        mov  r3, r0
+        mov  r1, r10
+        mov  r2, r15
+        call kixs
+        addi r15, r15, 1
+        jmp  kpr_v
+kpr_z:  st.64 r32, r15, 40
+        mov  r1, r12
+        ret
+
+; kixpush: r1 an index, r2 a position, r3 a reference put there, the position's block made if the index has none
+; -> r0 0, or -1 (past the budget, or past the index's 1,048,576 positions). Uses r4-r5, r16-r18.
+kixpush:
+        ldc  r16, 1048576
+        lt   r17, r2, r16
+        jz   r17, kxp_n
+        li   r16, 7                     ; the block's place in the top: (r2 / 1,024) * 8
+        shr  r5, r2, r16
+        li   r16, -8
+        and  r5, r5, r16
+        ldx.64 r17, r1, r5
+        jnz  r17, kxp_s
+        mov  r4, r1
+        li   r1, 8192
+        call klal
+        mov  r1, r4
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kxp_n
+        stx.64 r1, r0, r5
+kxp_s:  call kixs
+        li   r0, 0
+        ret
+kxp_n:  li   r0, -1
+        ret

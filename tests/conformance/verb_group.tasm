@@ -1,0 +1,72 @@
+; TV_GROUP — a grouped aggregate:
+;
+;     SELECT k, COUNT(*), SUM(v) FROM t GROUP BY k
+;
+;   keys   = 0, 1, 0, 1
+;   values = 10, 20, 30, 40
+;
+;   group 0: count 2, sum 40
+;   group 1: count 2, sum 60
+;
+; REF1 is a flat vector of 2*nchunk references: all KEY chunks, then all VALUE
+; chunks -- the same column-major layout FSCAN uses.
+;
+; ;;workers matters more here than anywhere else: every worker accumulates into
+; its OWN array and they are combined IN GROUP ORDER, so the answer cannot
+; depend on how many ran. A shared accumulator would be a race and a per-worker
+; one combined in completion order would be non-deterministic; this is neither.
+;;workers 1,2,4,12
+.mem 4096
+.entry main
+main:
+    li r1, 32
+    alloc.arena r2, r1              ; key chunk
+    alloc.arena r3, r1              ; value chunk
+    li r7, 0
+    st.64 r2, r7, 0
+    li r7, 1
+    st.64 r2, r7, 8
+    li r7, 0
+    st.64 r2, r7, 16
+    li r7, 1
+    st.64 r2, r7, 24
+    li r7, 10
+    st.64 r3, r7, 0
+    li r7, 20
+    st.64 r3, r7, 8
+    li r7, 30
+    st.64 r3, r7, 16
+    li r7, 40
+    st.64 r3, r7, 24
+
+    li r1, 16
+    alloc.arena r4, r1              ; chunk vector: keys then values
+    st.64 r4, r2, 0
+    st.64 r4, r3, 8
+
+    li r1, 32
+    alloc.arena r5, r1              ; accumulator: 2 groups x 16 bytes
+    li r1, 64
+    alloc.arena r6, r1              ; descriptor
+    li r7, 5
+    st.16 r6, r7, 0                 ; kind = TV_GROUP
+    li r7, 2
+    st.16 r6, r7, 2                 ; acc  = TA_I64
+    li r7, 4
+    st.32 r6, r7, 4                 ; qty  = nchunk*rows
+    st.64 r6, r5, 8                 ; REF0 = accumulator
+    st.64 r6, r4, 16                ; REF1 = chunk vector
+    li r7, 2
+    st.64 r6, r7, 32                ; P0 = ngroups
+    li r7, 1
+    st.64 r6, r7, 40                ; P1 = nchunk
+    li r7, 4
+    st.64 r6, r7, 48                ; P2 = rows
+
+    vop r6
+
+    ld.64 r10, r5, 0
+    ld.64 r11, r5, 8
+    ld.64 r12, r5, 16
+    ld.64 r13, r5, 24
+    halt

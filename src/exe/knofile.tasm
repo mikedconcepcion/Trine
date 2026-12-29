@@ -1,0 +1,18 @@
+; src/exe/knofile.tasm: K's file requests when no directory is granted, joined after
+; khost.tasm in place of kpath.tasm and kfile.tasm. With no grant there is no handle above 2, so OPEN, CLOSE and
+; SIZE, and READ and WRITE on such a handle, are BAD_HANDLE, as host/stdhost.c answers them: the first check each
+; makes. WATCH is BAD_HANDLE too (it needs a directory's handle), and for WAIT (kwait.tasm) no handle
+; above 2 can be waited on. The file code stays out of programs that cannot use it.
+kfinit: ret
+kv_op:
+kv_cl:
+kv_sz:
+kfrd:
+kfwr:
+kv_wh:  li   r1, -2
+        ret
+kwslot: li   r0, -1
+        ret
+kwslotev:
+        li   r17, 0
+        ret

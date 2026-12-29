@@ -1,0 +1,4 @@
+; vmap.i64 names a pair in its first register (a reference and its offset): r63 has no
+; second half.
+        vmap.i64 r63, r3, r5
+        halt

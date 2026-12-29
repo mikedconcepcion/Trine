@@ -1,0 +1,4 @@
+; vmap.i64 names a triple in its third register (the count, the operation, its operand): r62 would
+; reach past r63.
+        vmap.i64 r1, r3, r62
+        halt

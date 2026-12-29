@@ -1,0 +1,31 @@
+; TRAP ORDER IS NORMATIVE, and this test must reach the JIT.
+;
+; The reference has a bad generation AND the index is out of range. Both checks
+; would fire. The interpreter runs the dynamic bound BEFORE trine_deref, so the
+; answer is SPAN, not GEN. Emitting the four compares first is the natural JIT
+; order -- they are the shared template -- and would report GEN.
+;
+; THE INDEX MUST BE NEGATIVE for this to prove anything. A merely large index is
+; also caught by trine_deref's own `k + width > len`, so both orders report
+; SPAN and the test proves nothing. A negative index reads as ~2^64 and `k + 8`
+; WRAPS to 7, slipping past that check; only the two-compare dynamic bound
+; catches it. Verified by inverting the order and watching this test fail.
+;
+; IT MUST ALSO BE REACHED BY A BRANCH. JIT_ENTER fires at branches only, so an
+; instruction in a fall-through region after a non-native op (alloc, free) runs
+; interpreted no matter what the encoder emits -- the first version of this
+; test sat in such a region and could not distinguish the two orders at all.
+; The `jmp` is load-bearing.
+;
+; r9 is written inside the region, so it cannot be cached and the UN-HOISTED
+; template is the one under test.
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    ldc r10, 281474976710656    ; 1 << 48: one generation
+    add r9, r2, r10             ; same off and len, generation off by one
+    li r3, -1                   ; reads as ~2^64
+    jmp go
+go:
+    ldx.64 r5, r9, r3
+    halt

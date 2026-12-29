@@ -1,0 +1,19 @@
+;;flags --grant stdin
+; WAIT with the longest timeouts there are. The standard host added the
+; timeout to its clock before it looked at the handles, and near 2^63 the sum did not fit: undefined in C, a stop
+; in the UB-trapping build (suite-ub runs this). Standard input has ended, so each WAIT answers 0 at once.
+.data hs
+        .i64 0
+        ldd  r1, hs
+        li   r2, 1
+        ldc  r3, 9223372036854775807       ; 2^63 - 1
+        host 10
+        mov  r10, r0
+        ldc  r3, 9223372036854775806
+        host 10
+        mov  r11, r0
+        ldc  r3, 4611686018427387904       ; 2^62: fits today, not for ever
+        host 10
+        mov  r12, r0
+        li   r1, 0                 ; the reference, out of the dump
+        halt

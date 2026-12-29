@@ -1,0 +1,13 @@
+;;needs float
+; the second span past its object traps span (9); vdot2 writes neither rA nor rA+1.
+.mem 4096
+        jmp  go
+go:     li   r1, 64
+        alloc.arena r10, r1
+        alloc.arena r12, r1
+        li   r11, 0
+        li   r13, 4
+        li   r20, 16
+        li   r21, 77
+        vdot2.f32 r20, r10, r12
+        halt

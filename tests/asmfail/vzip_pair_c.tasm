@@ -1,0 +1,3 @@
+; vzip.i64 names pairs in all three registers: r63 as the count has no operation beside it.
+        vzip.i64 r1, r3, r63
+        halt

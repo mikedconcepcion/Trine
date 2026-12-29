@@ -1,0 +1,10 @@
+; n = 8,192 traps span (9) at the cost of one step, before any check of the reference: no object holds
+; more than 8,191 elements. rA keeps its 77.
+.mem 4096
+        jmp  go
+go:     li   r11, 0
+        li   r10, 0
+        li   r12, 8192
+        li   r20, 77
+        vmin.f64 r20, r10, r12          ; pc 5
+        halt

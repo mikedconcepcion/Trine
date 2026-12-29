@@ -1,0 +1,371 @@
+; ---- stage 5: the span instructions, jit_span.c's integer templates ----------------------------------
+; Here the handlers, the VEX encoders and the reductions; vsel, vmap and vzip are in spanw.tasm.
+; Each begins with khead (memop.tasm): n in rC, ceil(n / 8) extra steps, a long one to the interpreter. Then n is
+; checked (at most 8,191 elements) and the references as copy's are. With AVX2 (ST+48, the machine's) a vector loop
+; runs first and the scalar loop takes the tail; without it, the scalar loop alone. The .f64 forms compare keys
+; (IEEE 754's totalOrder as a signed order).
+
+k_span: mov  r1, r29                    ; vsum, vmin, vmax: rA = the reduction
+        ldd  r2, t_sp0
+        call khead
+        call span
+        mov  r1, r27
+        jmp  st_a
+k_vsel: mov  r1, r29                    ; vsel: the indices, or their count; rC = the count
+        ldd  r2, t_sp0
+        call khead
+        call vsel
+        li   r1, 0x9249                 ; xchg rax, r10: the count
+        li   r2, 2
+        call ebn
+        mov  r1, r29
+        call st_a
+        ldc  r1, 0xD0894C               ; mov rax, r10: the destination
+        li   r2, 3
+        call ebn
+        jmp  kcchk
+k_vmap: mov  r1, r29                    ; vmap, vzip: element by element into rA
+        ldd  r2, t_sp0
+        call khead
+        call vmap
+        jmp  kcchk
+
+; srcref: the source (rB, rB+1) checked as copy's, its address in r9; rdx kept
+srcref: mov  r1, r28
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r28, 1
+        call ld_to
+        li   r1, 0
+        jmp  copy_ref
+
+; yop: r1 map << 10 | pp << 8 | opcode, r2 d, r3 v, r4 s: VEX's three-byte form, 256 bits, W0, ymm registers.
+; ymem: the same with [r9 + r4] (a byte) for s; ymem_rax: with [rax + r4]; xop: 128 bits, registers.
+ymem_rax: li r5, 3
+        jmp  vex
+xop:    li   r5, 4
+        jmp  vex
+ymem:   li   r5, 1
+        jmp  vex
+yop:    li   r5, 0
+vex:    li   r16, 3
+        and  r22, r5, r16               ; the operand: 0 a register, 1 [r9 + disp8], 3 [rax + disp8]
+        li   r16, 10
+        shr  r17, r1, r16
+        li   r16, 0xE0
+        li   r18, 1
+        eq   r18, r22, r18
+        jz   r18, vx_1
+        li   r16, 0xC0                  ; r9: VEX.B
+vx_1:   or   r17, r17, r16              ; byte 1: R X B, map
+        li   r16, 8
+        shr  r18, r1, r16
+        li   r16, 3
+        and  r18, r18, r16
+        li   r16, 15
+        sub  r19, r16, r3
+        li   r16, 3
+        shl  r19, r19, r16
+        or   r19, r19, r18              ; byte 2: W0, ~v, L, pp
+        li   r16, 4
+        and  r16, r5, r16
+        jnz  r16, vx_l
+        li   r16, 4
+        or   r19, r19, r16              ; L1: 256 bits
+vx_l:   and  r20, r1, r39               ; byte 3: the opcode
+        li   r16, 3
+        shl  r21, r2, r16
+        li   r16, 0xC0
+        or   r16, r16, r4
+        jz   r22, vx_2
+        li   r16, 0x41                  ; [r9 + disp8]
+        li   r18, 3
+        eq   r18, r22, r18
+        jz   r18, vx_2
+        li   r16, 0x40                  ; [rax + disp8]
+vx_2:   or   r21, r21, r16              ; byte 4: ModRM
+        li   r16, 8
+        shl  r17, r17, r16
+        li   r16, 16
+        shl  r19, r19, r16
+        li   r16, 24
+        shl  r20, r20, r16
+        li   r16, 32
+        shl  r21, r21, r16
+        li   r1, 0xC4
+        or   r1, r1, r17
+        or   r1, r1, r19
+        or   r1, r1, r20
+        or   r1, r1, r21
+        li   r2, 5
+        jz   r22, vx_3
+        li   r16, 40
+        shl  r16, r4, r16
+        or   r1, r1, r16
+        li   r2, 6
+vx_3:   jmp  ebn
+
+; ymov: r1 0x6F a load or 0x7F a store, r2 a ymm register, r3 disp8: vmovdqu with [r11 + disp8]
+ymov:   li   r16, 24
+        shl  r17, r1, r16
+        ldc  r16, 0x7EC1C4
+        or   r17, r17, r16
+        li   r16, 3
+        shl  r18, r2, r16
+        li   r16, 0x43
+        or   r18, r18, r16
+        li   r16, 32
+        shl  r18, r18, r16
+        or   r17, r17, r18
+        li   r16, 40
+        shl  r18, r3, r16
+        or   r1, r17, r18
+        li   r2, 6
+        jmp  ebn
+
+; patch8: r1 a rel8's place -> it lands here
+patch8: sub  r3, r44, r1
+        addi r3, r3, -1
+        and  r3, r3, r39
+        mov  r2, r1
+        mov  r1, r43
+        jmp  put8
+; back8: r1 a loop's top -> its rel8
+back8:  sub  r1, r1, r44
+        addi r1, r1, -1
+        jmp  e8
+
+; vred: r1 the kind (0 the sum, 1 the least, 2 the greatest), r2 d, r3 s: ymm d = op(ymm d, ymm s); ymm5 the mask
+vred:   save r8, r10
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        jnz  r8, vr_m
+        li   r1, 0x5D4                  ; vpaddq d, d, s
+        mov  r2, r9
+        mov  r3, r9
+        mov  r4, r10
+        call yop
+        ret
+vr_m:   li   r1, 0x937                  ; vpcmpgtq y5, d, s (the least) or y5, s, d
+        li   r2, 5
+        mov  r3, r9
+        mov  r4, r10
+        li   r16, 1
+        eq   r16, r8, r16
+        jnz  r16, vr_1
+        mov  r3, r10
+        mov  r4, r9
+vr_1:   call yop
+        li   r1, 0xD4C                  ; vpblendvb d, d, s, y5
+        mov  r2, r9
+        mov  r3, r9
+        mov  r4, r10
+        call yop
+        li   r1, 0x50
+        call e8
+        ret
+
+; span: the reduction (emit_span). AUX's byte is the kind; the .f64 forms (0x73, 0x74) compare keys.
+span:   save r8, r14
+        ldx.8 r8, r57, r24
+        li   r16, 0x73
+        eq   r9, r24, r16
+        li   r16, 0x74
+        eq   r16, r24, r16
+        or   r9, r9, r16                ; f
+        ld.64 r10, r62, 48              ; AVX2
+        ldd  r1, t_sp1                  ; n at most 8,191
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x03E2C148             ; shl rdx, 3: the bytes
+        li   r2, 4
+        call ebn
+        call srcref
+        ldd  r1, t_sp2                  ; ceil(8n / 64) extra steps
+        call ebi
+        jnz  r8, sp_id
+        li   r1, 0xC031                 ; xor eax, eax
+        li   r2, 2
+        call ebn
+        jmp  sp_av
+sp_id:  ldc  r1, 0x7FFFFFFFFFFFFFFF     ; the order's identity, a key
+        li   r16, 1
+        eq   r16, r8, r16
+        jnz  r16, sp_mv
+        ldc  r1, 0x8000000000000000
+sp_mv:  call movabs_a
+sp_av:  jz   r10, sp_sc
+        ldd  r1, t_sp3                  ; rcx = rdx & -128; jz: under 16
+        call ebi
+        mov  r11, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_sp4                  ; add rcx, r9; vmovq xmm0, rax
+        call ebi
+        li   r1, 0x959                  ; vpbroadcastq ymm0, xmm0
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        call yop
+        li   r12, 1
+sp_k:   li   r1, 0x56F                  ; vmovdqa ymmk, ymm0
+        mov  r2, r12
+        li   r3, 0
+        li   r4, 0
+        call yop
+        addi r12, r12, 1
+        li   r16, 4
+        lt   r16, r12, r16
+        jnz  r16, sp_k
+        mov  r13, r44                   ; a turn: 16 elements
+        li   r12, 0
+sp_j:   li   r16, 5
+        shl  r14, r12, r16
+        jnz  r8, sp_j1
+        li   r1, 0x5D4                  ; vpaddq ymmj, ymmj, [r9+32j]
+        mov  r2, r12
+        mov  r3, r12
+        mov  r4, r14
+        call ymem
+        jmp  sp_j2
+sp_j1:  li   r1, 0x66F                  ; vmovdqu ymm4, [r9+32j]
+        li   r2, 4
+        li   r3, 0
+        mov  r4, r14
+        call ymem
+        jz   r9, sp_j3
+        li   r1, 0x5EF                  ; the key: ymm4 ^= (ymm4 < 0) >> 1
+        li   r2, 5
+        li   r3, 5
+        li   r4, 5
+        call yop
+        li   r1, 0x937
+        li   r2, 5
+        li   r3, 5
+        li   r4, 4
+        call yop
+        li   r1, 0x573
+        li   r2, 2
+        li   r3, 5
+        li   r4, 5
+        call yop
+        li   r1, 1
+        call e8
+        li   r1, 0x5EF
+        li   r2, 4
+        li   r3, 4
+        li   r4, 5
+        call yop
+sp_j3:  mov  r1, r8
+        mov  r2, r12
+        li   r3, 4
+        call vred
+sp_j2:  addi r12, r12, 1
+        li   r16, 4
+        lt   r16, r12, r16
+        jnz  r16, sp_j
+        ldc  r1, 0x80C18149             ; add r9, 128
+        li   r2, 7
+        call ebn
+        ldc  r1, 0x820FC93949           ; cmp r9, rcx; jb: the next turn
+        li   r2, 5
+        call ebn
+        sub  r1, r13, r44
+        addi r1, r1, -4                 ; ctl:SPANBACK
+        call e32
+        mov  r1, r8                     ; the four combined in a fixed order, then the lanes
+        li   r2, 0
+        li   r3, 1
+        call vred
+        mov  r1, r8
+        li   r2, 2
+        li   r3, 3
+        call vred
+        mov  r1, r8
+        li   r2, 0
+        li   r3, 2
+        call vred
+        li   r1, 0xD39                  ; vextracti128 xmm1, ymm0, 1
+        li   r2, 0
+        li   r3, 0
+        li   r4, 1
+        call yop
+        li   r1, 1
+        call e8
+        mov  r1, r8
+        li   r2, 0
+        li   r3, 1
+        call vred
+        li   r1, 0x570                  ; vpshufd ymm1, ymm0, 0x4E
+        li   r2, 1
+        li   r3, 0
+        li   r4, 0
+        call yop
+        li   r1, 0x4E
+        call e8
+        mov  r1, r8
+        li   r2, 0
+        li   r3, 1
+        call vred
+        ldc  r1, 0x77F8C5C07EF9E1C4     ; vmovq rax, xmm0; vzeroupper
+        li   r2, 8
+        call ebn
+        mov  r1, r11
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0x7FE283               ; and edx, 127: the tail's bytes
+        li   r2, 3
+        call ebn
+sp_sc:  ldd  r1, t_sp5                  ; the scalar loop: lea rcx, [r9+rdx]; cmp r9, rcx; jae
+        call ebi
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        mov  r13, r44
+        ldc  r1, 0x018B4D               ; mov r8, [r9]
+        li   r2, 3
+        call ebn
+        jz   r9, sp_s1
+        ldd  r1, t_key8
+        call ebi
+sp_s1:  ldc  r1, 0xC0014C               ; add rax, r8
+        li   r2, 3
+        jz   r8, sp_s2
+        ldc  r1, 0xC04F0F49C0394C       ; cmp rax, r8; cmovg rax, r8
+        li   r2, 7
+        li   r16, 1
+        eq   r16, r8, r16
+        jnz  r16, sp_s2
+        ldc  r1, 0xC04C0F49C0394C       ; cmp rax, r8; cmovl rax, r8
+sp_s2:  call ebn
+        ldc  r1, 0x72C9394908C18349     ; add r9, 8; cmp r9, rcx; jb
+        li   r2, 8
+        call ebn
+        mov  r1, r13
+        call back8
+        mov  r1, r11
+        call patch8
+        jz   r9, sp_d
+        ldd  r1, t_keya                 ; the key back to its bits
+        call ebi
+sp_d:   ret
+
+.data t_sp0                     ; r8 = (n + 7) >> 3; r10 = r8 + r15 + (imm32: the rest)
+.byte 0x49, 0x89, 0xD0, 0x49, 0x83, 0xC0, 0x07, 0x49, 0xC1, 0xE8, 0x03, 0x4D, 0x89, 0xC2, 0x4D, 0x01, 0xFA
+.byte 0x49, 0x81, 0xC2
+.data t_sp1                     ; cmp rdx, 8191
+.byte 0x48, 0x81, 0xFA, 0xFF, 0x1F, 0x00, 0x00
+.data t_sp2                     ; r8 = (8n + 56) / 64; add r15, r8
+.byte 0x49, 0x89, 0xD0, 0x49, 0x83, 0xC0, 0x38, 0x49, 0xC1, 0xE8, 0x06, 0x4D, 0x01, 0xC7
+.data t_sp3                     ; rcx = rdx & -128; jz (rel32 follows)
+.byte 0x48, 0x89, 0xD1, 0x48, 0x83, 0xE1, 0x80, 0x0F, 0x84
+.data t_sp4                     ; add rcx, r9; vmovq xmm0, rax
+.byte 0x4C, 0x01, 0xC9, 0xC4, 0xE1, 0xF9, 0x6E, 0xC0
+.data t_sp5                     ; lea rcx, [r9+rdx]; cmp r9, rcx; jae (rel8 follows)
+.byte 0x49, 0x8D, 0x0C, 0x11, 0x49, 0x39, 0xC9, 0x73
+.data t_key8                    ; r8 ^= (r8 sar 63) shr 1
+.byte 0x4D, 0x89, 0xC2, 0x49, 0xC1, 0xFA, 0x3F, 0x49, 0xD1, 0xEA, 0x4D, 0x31, 0xD0
+.data t_keya                    ; rax, the same
+.byte 0x49, 0x89, 0xC2, 0x49, 0xC1, 0xFA, 0x3F, 0x49, 0xD1, 0xEA, 0x4C, 0x31, 0xD0

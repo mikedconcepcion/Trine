@@ -1,0 +1,3 @@
+; decimal stays signed: 2^63 is out of range
+        ldc  r1, 9223372036854775808
+        halt

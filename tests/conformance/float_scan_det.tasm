@@ -1,0 +1,81 @@
+;;workers 1,2,4,12
+;;needs float
+; DETERMINISM GATE for the FLOAT scan — the one that could not be won by
+; integer addition being associative.
+;
+; The integer gate next door is nearly free: any grouping of integer additions
+; gives the same answer, so a per-worker partial cannot leak the worker count
+; into the result. Float addition is NOT associative, so the same structure
+; would make this program print different bytes at 1 and at 12 workers.
+;
+; THE DATA IS ADVERSARIAL ON PURPOSE. Rows alternate between a value scaled by
+; 1e10 and an unscaled one, so magnitudes span about ten orders of magnitude
+; and additions genuinely lose low bits. A gate whose data made every grouping
+; agree would pass without testing anything.
+;
+; What makes it pass is that the kernel keeps a partial PER CHUNK and the
+; combine walks chunks in index order. nchunk is a property of the descriptor,
+; so no worker count can reach it.
+;
+; 64 chunks x 4096 rows = 262144 rows.
+.mem 2101248
+.entry main
+main:
+    li  r22, 33
+    ldc r20, 6364136223846793005
+    li  r21, 1
+    ldc r24, 10000000000            ; 1e10 as an integer...
+    i2f r25, r24                    ; ...then as a double, the scale factor
+    ldc r3, 32768
+    ldc r30, 64
+    ldc r1, 512
+    alloc.arena r2, r1
+    li  r5, 0
+    mov r4, r30
+fill_chunks:
+    alloc.arena r6, r3
+    stx.64 r2, r6, r5
+    li  r7, 0
+    ldc r8, 4096
+fillrow:
+    mul r21, r21, r20               ; LCG step
+    shr r9, r21, r22
+    i2f r9, r9
+    fmul r9, r9, r25                ; large: ~1e10 x the draw
+    stx.64 r6, r9, r7
+    addi r7, r7, 8
+    mul r21, r21, r20
+    shr r9, r21, r22
+    i2f r9, r9                      ; small: the draw itself
+    stx.64 r6, r9, r7
+    addi r7, r7, 8
+    addi r8, r8, -2
+    jnz r8, fillrow
+    addi r5, r5, 8
+    addi r4, r4, -1
+    jnz r4, fill_chunks
+
+    li  r10, 16
+    alloc.arena r11, r10            ; destination: count, then sum
+    li  r10, 64
+    alloc.arena r12, r10            ; the descriptor
+    li  r13, 3
+    st.16 r12, r13, 0               ; kind = TV_SCAN
+    li  r13, 3
+    st.16 r12, r13, 2               ; acc  = TA_F64  <- selects the float kernel
+    ldc r13, 262144
+    st.32 r12, r13, 4               ; quantity = rows scanned
+    st.64 r12, r11, 8               ; REF0 = destination
+    st.64 r12, r2, 16               ; REF1 = chunk vector
+    li  r13, 0
+    st.64 r12, r13, 32              ; P0 = threshold 0.0, so every row counts
+    ldc r13, 64
+    st.64 r12, r13, 40              ; P1 = nchunk
+    ldc r13, 4096
+    st.64 r12, r13, 48              ; P2 = rows per chunk
+
+    vop r12
+
+    ld.64 r15, r11, 0               ; count
+    ld.64 r16, r11, 8               ; sum, as f64 bits
+    halt

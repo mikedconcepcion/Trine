@@ -1,0 +1,27 @@
+;;needs float
+; a trap inside a loop whose float registers have XMM homes. Each pass halves r1 and adds it into r3,
+; then converts r3 to an integer (f2i, an integer write); on the sixth pass r1 is replaced by inf - inf, a NaN, the
+; sum becomes NaN and f2i traps float-domain, counted. Every register is checked after the trap: the homes were
+; written through, so the file is current. test_budget-float also stops this program at every step.
+.mem 4096
+.entry main
+main:
+    ldc r1, 0x4030000000000000
+    ldc r2, 0x3FE0000000000000
+    ldc r3, 0x0000000000000000
+    ldc r8, 0x7FF0000000000000
+    li r9, 5
+    li r20, 0
+    li r21, 10
+loop:
+    fmul r1, r1, r2
+    eq r6, r20, r9
+    jz r6, add
+    fsub r1, r8, r8
+add:fadd r3, r3, r1
+    f2s r4, r3
+    f2i r5, r3
+    addi r20, r20, 1
+    lt r24, r20, r21
+    jnz r24, loop
+    halt

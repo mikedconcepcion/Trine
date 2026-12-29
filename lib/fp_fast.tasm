@@ -1,0 +1,54 @@
+; lib/fp_fast.tasm: lib/fp_read.tasm's fast path for short decimals, on an engine with floats. An
+; integer-only engine joins lib/fp_nofast.tasm instead, which always takes the general method.
+
+; Clinger's fast path: w <= 2^53 and -22 <= q <= 22 make w and 10^|q| exact binary64 values, so one fmul or fdiv is
+; the answer, correctly rounded (SPEC 1.1). binary32 rounds that binary64 to 24 bits: the same as rounding once,
+; except when it is exactly halfway between two binary32 values (its low 29 bits 1 then 28 zeros); then the general
+; method decides. 10^-22 <= the value <= 2^53 x 10^22 keeps it a normal binary32.
+fp_dfast:                               ; r16 q, r18 w (not 0), r4 the width; changes r0, r17, r28-r30
+        ldc  r0, 0x20000000000000
+        ltu  r0, r0, r18
+        jnz  r0, fp_dslow               ; w > 2^53
+        addi r17, r16, 22
+        li   r0, 44
+        ltu  r0, r0, r17
+        jnz  r0, fp_dslow               ; q < -22 or q > 22
+        i2f  r28, r18
+        ldd  r29, fp_p10
+        li   r0, 0
+        lt   r0, r16, r0
+        jnz  r0, fp_dfdiv
+        li   r0, 3
+        shl  r17, r16, r0
+        ldx.64 r30, r29, r17
+        fmul r28, r28, r30
+        jmp  fp_dfw
+fp_dfdiv:
+        neg  r17, r16
+        li   r0, 3
+        shl  r17, r17, r0
+        ldx.64 r30, r29, r17
+        fdiv r28, r28, r30
+fp_dfw:
+        li   r0, 64
+        eq   r0, r4, r0
+        jz   r0, fp_df32
+        mov  r7, r28
+        jmp  fp_out
+fp_df32:
+        ldc  r0, 0x1FFFFFFF
+        and  r17, r28, r0
+        ldc  r0, 0x10000000
+        eq   r17, r17, r0
+        jnz  r17, fp_dslow              ; a binary32 midpoint: rounding twice may differ
+        f2s  r7, r28
+        jmp  fp_out
+
+; 10^0 .. 10^22 as binary64, each exact.
+.data fp_p10
+        .i64 0x3FF0000000000000, 0x4024000000000000, 0x4059000000000000, 0x408F400000000000
+        .i64 0x40C3880000000000, 0x40F86A0000000000, 0x412E848000000000, 0x416312D000000000
+        .i64 0x4197D78400000000, 0x41CDCD6500000000, 0x4202A05F20000000, 0x42374876E8000000
+        .i64 0x426D1A94A2000000, 0x42A2309CE5400000, 0x42D6BCC41E900000, 0x430C6BF526340000
+        .i64 0x4341C37937E08000, 0x4376345785D8A000, 0x43ABC16D674EC800, 0x43E158E460913D00
+        .i64 0x4415AF1D78B58C40, 0x444B1AE4D6E2EF50, 0x4480F0CF064DD592

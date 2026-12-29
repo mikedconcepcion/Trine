@@ -1,0 +1,112 @@
+; An unknown stage operator is REJECTED, not defaulted.
+;
+; Same program as verb_fuse_or with the terminal stage's opcode changed to 99,
+; which is past FS__COUNT. A stage that silently became "not equal", or that
+; was skipped, would produce a plausible answer to a question nobody asked --
+; the same rule FSCAN's predicates already follow. The descriptor is validated
+; before any column is touched, so this traps at the vop.
+;
+; SELECT COUNT(*), SUM(a) WHERE a > 30 OR b < 15
+;
+;
+;   a = [10, 40, 20, 50]      b = [99, 99, 10, 99]
+;
+;   row 0:  a=10 > 30 ? no    b=99 < 15 ? no     -> out
+;   row 1:  a=40 > 30 ? YES                      -> in,  a=40
+;   row 2:  a=20 > 30 ? no    b=10 < 15 ? YES    -> in,  a=20
+;   row 3:  a=50 > 30 ? YES                      -> in,  a=50
+;
+;   count = 3, sum = 110
+;
+; Chosen so AND would give a different answer (a>30 AND b<15 selects nothing),
+; so a kernel that ignored the OR combiner could not coincide with 110.
+;
+; One chunk, 4 rows, 2 columns. The column vector is COLUMN-MAJOR:
+; all of a's chunks, then all of b's.
+;
+; Stages are 16 bytes each: op:u16, col:u16, rsvd:u32, imm:i64.
+;   stage 0   FS_AND_GT (1)  col 0  imm 30   <- first stage establishes the mask
+;   stage 1   FS_OR_LT  (8)  col 1  imm 15
+;   stage 2   FS_SUM   (13)  col 0            <- terminal names the sum column
+;
+; Reference-holding registers are zeroed before halt so the expectation does
+; not depend on arena layout.
+.mem 65536
+.entry main
+main:
+    li  r1, 32
+    alloc.arena r2, r1              ; column a, chunk 0
+    alloc.arena r3, r1              ; column b, chunk 0
+    li  r4, 16
+    alloc.arena r5, r4              ; column vector: [a0, b0]
+    alloc.arena r6, r4              ; destination: count, sum
+    li  r7, 48
+    alloc.arena r8, r7              ; three stages
+
+    li  r9, 10
+    st.64 r2, r9, 0
+    li  r9, 40
+    st.64 r2, r9, 8
+    li  r9, 20
+    st.64 r2, r9, 16
+    li  r9, 50
+    st.64 r2, r9, 24
+    li  r9, 99
+    st.64 r3, r9, 0
+    li  r9, 99
+    st.64 r3, r9, 8
+    li  r9, 10
+    st.64 r3, r9, 16
+    li  r9, 99
+    st.64 r3, r9, 24
+
+    st.64 r5, r2, 0
+    st.64 r5, r3, 8
+
+    li  r9, 1                       ; stage 0: FS_AND_GT, col 0, imm 30
+    st.16 r8, r9, 0
+    li  r9, 0
+    st.16 r8, r9, 2
+    li  r9, 30
+    st.64 r8, r9, 8
+    li  r9, 8                       ; stage 1: FS_OR_LT, col 1, imm 15
+    st.16 r8, r9, 16
+    li  r9, 1
+    st.16 r8, r9, 18
+    li  r9, 15
+    st.64 r8, r9, 24
+    li  r9, 99                      ; stage 2: an opcode that does not exist
+    st.16 r8, r9, 32
+    li  r9, 0
+    st.16 r8, r9, 34
+
+    li  r10, 64
+    alloc.arena r11, r10
+    li  r12, 7
+    st.16 r11, r12, 0               ; kind = TV_FUSE
+    li  r12, 2
+    st.16 r11, r12, 2               ; acc  = TA_I64
+    li  r12, 8
+    st.32 r11, r12, 4               ; quantity = rows * filters = 4 * 2
+    st.64 r11, r6, 8                ; REF0 = destination
+    st.64 r11, r5, 16               ; REF1 = column vector
+    st.64 r11, r8, 24               ; REF2 = stage array
+    li  r12, 3
+    st.64 r11, r12, 32              ; P0 = nstage
+    li  r12, 1
+    st.64 r11, r12, 40              ; P1 = nchunk
+    li  r12, 4
+    st.64 r11, r12, 48              ; P2 = rows
+
+    vop r11
+
+    ld.64 r20, r6, 0                ; count -> 3
+    ld.64 r21, r6, 8                ; sum   -> 110
+
+    li  r2, 0
+    li  r3, 0
+    li  r5, 0
+    li  r6, 0
+    li  r8, 0
+    li  r11, 0
+    halt

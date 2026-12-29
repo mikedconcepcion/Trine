@@ -1,0 +1,10 @@
+; copy of 0 bytes from the null reference still checks it: span (9).
+.mem 4096
+        li   r1, 16
+        alloc.arena r4, r1
+        li   r2, 0
+        li   r3, 0
+        li   r5, 0
+        li   r6, 0
+        copy r4, r2, r6                 ; pc 6
+        halt

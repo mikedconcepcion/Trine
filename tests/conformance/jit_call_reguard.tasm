@@ -1,0 +1,26 @@
+; a compiled ret must RE-GUARD the door it lands on. r2 is cached
+; in the loop (never written in the loop's region); the callee, in ANOTHER
+; region, swaps it for a 16-byte object. Iteration 2 reads k=16 of that
+; object: the re-guarded bound traps span. A ret that jumped past the guard
+; would keep the stale 64-byte base and run on.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; A, 64 bytes
+        li   r1, 16
+        alloc.arena r3, r1       ; B, 16 bytes
+        li   r4, 0               ; i
+        li   r5, 8               ; n
+        li   r6, 0               ; acc
+        li   r7, 3
+        li   r9, 7
+loop:   shl  r8, r4, r7          ; k = i*8
+        ldx.64 r10, r2, r8       ; pc 10: traps at i = 2
+        add  r6, r6, r10
+        stx.64 r2, r9, r8
+        call swap
+        addi r4, r4, 1
+        lt   r11, r4, r5
+        jnz  r11, loop
+        halt
+swap:   mov  r2, r3
+        ret

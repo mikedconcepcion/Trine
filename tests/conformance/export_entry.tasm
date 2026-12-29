@@ -1,0 +1,13 @@
+;;flags --entry twice
+; an exported function, entered by name. `--entry twice` looks the
+; name up in the image's EXPORTS section and calls that word; its `ret` finds
+; the call stack empty and ends the run. The image's own entry, the
+; first word, never runs: r1 would be 5 and r9 1.
+        .export twice
+        .export start
+start:  li   r1, 5                 ; pc 0: not run
+        li   r9, 1                 ; pc 1: not run
+        halt                       ; pc 2
+twice:  li   r1, 21                ; pc 3
+        add  r0, r1, r1            ; pc 4
+        ret                        ; pc 5: 42, after 3 steps

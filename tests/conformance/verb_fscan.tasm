@@ -1,0 +1,84 @@
+; TV_FSCAN — a filtered scan over TWO columns, the shape SCAN cannot express:
+;
+;     SELECT COUNT(*), SUM(col0) WHERE col0 > 15 AND col1 < 10
+;
+;   col0 = 10, 20, 30, 40
+;   col1 =  5, 50,  5, 50
+;
+;   row 0: 10 > 15 no
+;   row 1: 20 > 15 yes, 50 < 10 no
+;   row 2: 30 > 15 yes,  5 < 10 YES   <- the only hit
+;   row 3: 40 > 15 yes, 50 < 10 no
+;
+;   count = 1, sum = 30
+;
+; The chunk vector is COLUMN-MAJOR: chunk[col*nchunk + c], so with one chunk it
+; is simply col0's chunk then col1's.
+;
+; ;;workers pins the point that a multi-column filter is still partitioned by
+; chunk and still order-free: integer accumulation, disjoint writes.
+;;workers 1,2,4,12
+.mem 4096
+.entry main
+main:
+    li r1, 32
+    alloc.arena r2, r1              ; col0 chunk
+    alloc.arena r3, r1              ; col1 chunk
+    li r6, 10
+    st.64 r2, r6, 0
+    li r6, 20
+    st.64 r2, r6, 8
+    li r6, 30
+    st.64 r2, r6, 16
+    li r6, 40
+    st.64 r2, r6, 24
+    li r6, 5
+    st.64 r3, r6, 0
+    li r6, 50
+    st.64 r3, r6, 8
+    li r6, 5
+    st.64 r3, r6, 16
+    li r6, 50
+    st.64 r3, r6, 24
+
+    li r1, 16
+    alloc.arena r4, r1              ; chunk vector, column-major
+    st.64 r4, r2, 0
+    st.64 r4, r3, 8
+
+    li r1, 32
+    alloc.arena r5, r1              ; predicates: {i64 thr, u32 op} x 2
+    li r6, 15
+    st.64 r5, r6, 0
+    li r6, 1                        ; TP_GT
+    st.32 r5, r6, 8
+    li r6, 10
+    st.64 r5, r6, 16
+    li r6, 2                        ; TP_LT
+    st.32 r5, r6, 24
+
+    li r1, 16
+    alloc.arena r7, r1              ; count, sum
+    li r1, 64
+    alloc.arena r8, r1              ; descriptor
+    li r6, 4
+    st.16 r8, r6, 0                 ; kind = TV_FSCAN
+    li r6, 2
+    st.16 r8, r6, 2                 ; acc  = TA_I64
+    li r6, 8
+    st.32 r8, r6, 4                 ; qty  = nchunk*rows*ncols = 1*4*2
+    st.64 r8, r7, 8                 ; REF0 = count,sum
+    st.64 r8, r4, 16                ; REF1 = chunk vector
+    st.64 r8, r5, 24                ; REF2 = predicates
+    li r6, 2
+    st.64 r8, r6, 32                ; P0 = ncols
+    li r6, 1
+    st.64 r8, r6, 40                ; P1 = nchunk
+    li r6, 4
+    st.64 r8, r6, 48                ; P2 = rows
+
+    vop r8
+
+    ld.64 r10, r7, 0
+    ld.64 r11, r7, 8
+    halt

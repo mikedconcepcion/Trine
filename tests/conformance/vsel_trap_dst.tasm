@@ -1,0 +1,17 @@
+; a destination one byte short traps span (9) after the source passes: 5 elements need 20 bytes
+; of indices, and byte 4 of a 24-byte object leaves 20 - 1. Nothing is written (the words read before it stay).
+.mem 4096
+        jmp  go
+go:     ldd  r3, a
+        li   r4, 0
+        ldd  r1, d
+        li   r2, 5
+        li   r5, 5
+        ldc  r6, -9223372036854775808
+        ldc  r7, 9223372036854775807
+        vsel.i64 r1, r3, r5             ; pc 8
+        halt
+.data a
+        .i64 1, 2, 3, 4, 5
+.data d
+        .i64 7, 7, 7

@@ -1,0 +1,15 @@
+;;needs float
+; the first span checked first: a good arena object, then a freed (stale) pool reference
+; as the second traps gen (10), even with n = 0.
+.mem 4096
+        jmp  go
+go:     li   r1, 16
+        alloc.arena r10, r1
+        alloc.pool r12, r1
+        free r12
+        li   r11, 0
+        li   r13, 0
+        li   r20, 0
+        li   r21, 77
+        vdot2.f32 r20, r10, r12
+        halt

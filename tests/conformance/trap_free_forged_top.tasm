@@ -1,0 +1,37 @@
+;;flags --grant stdout
+.mem 33554432
+start:
+  ; ---- print "A": we reached the free ----
+  li   r20, 1
+  alloc.arena r10, r20          ; arena obj at the bottom
+  li   r11, 65                  ; 'A'
+  li   r12, 0
+  stx.8 r10, r11, r12
+  li   r1, 1                    ; stdout
+  mov  r2, r10
+  li   r3, 1
+  host 2                        ; WRITE "A"
+
+  ; ---- top pool object (first pool alloc): payload ends at n_mem-1 ----
+  li   r20, 16
+  alloc.pool r2, r20            ; off = n_mem-16, len = 16
+
+  ; ---- fake pool header at n_mem-9 (offset 7 in the object) ----
+  ldc  r5, 0x10001BEEF          ; gen=0xBEEF epoch=1 size=1 disc=pool
+  st.64 r2, r5, 7
+
+  ; ---- forged reference: off=n_mem-1, len=1, gen=0xBEEF ----
+  ldc  r6, 0xBEEF000101FFFFFF
+  free r6                       ; OOB 4-byte write at n_mem-1
+
+  ; ---- print "B": we survived (no crash) ----
+  li   r20, 1
+  alloc.arena r13, r20
+  li   r11, 66                  ; 'B'
+  li   r12, 0
+  stx.8 r13, r11, r12
+  li   r1, 1
+  mov  r2, r13
+  li   r3, 1
+  host 2                        ; WRITE "B"
+  halt

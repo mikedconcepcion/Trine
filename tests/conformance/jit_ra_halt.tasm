@@ -1,0 +1,12 @@
+; a `halt` inside a loop whose values live in machine registers. Compiled code hands the halt to
+; the interpreter, and must write the loop's registers back first: i = 6, the triangular sum 21.
+.mem 4096
+        li   r1, 0
+        li   r2, 0
+        li   r3, 6
+loop:   addi r1, r1, 1
+        add  r2, r2, r1
+        lt   r4, r1, r3
+        jnz  r4, cont
+        halt                     ; pc 7: i = 6
+cont:   jmp  loop

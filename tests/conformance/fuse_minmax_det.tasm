@@ -1,0 +1,95 @@
+;;workers 1,2,4,12
+; DETERMINISM GATE for FUSE's MIN and MAX terminals. 64 chunks x 4096 rows = 262144 rows: column a is
+; the full 64-bit LCG state (every bit pattern), b its top 31 bits. MIN a WHERE b > 2^30, then MAX a over every
+; row. Past the calibrated threshold, so Dispatch partitions it; the answer must be identical at 1, 2, 4 and 12
+; workers. A minimum over a total order is associative and commutative, so a per-worker partial is sound; the gate
+; checks the identity each worker starts from and the combine.
+.mem 8388608
+.entry main
+main:
+    li  r22, 33
+    ldc r20, 6364136223846793005
+    li  r21, 1
+    ldc r3, 32768
+    ldc r30, 64
+    ldc r1, 1024
+    alloc.arena r2, r1              ; column vector: 2 cols x 64 chunks
+    li  r5, 0
+    mov r4, r30
+fill_a:
+    alloc.arena r6, r3
+    stx.64 r2, r6, r5
+    li  r7, 0
+    ldc r8, 4096
+rowa:
+    mul r21, r21, r20
+    mov r9, r21
+    stx.64 r6, r9, r7
+    addi r7, r7, 8
+    addi r8, r8, -1
+    jnz r8, rowa
+    addi r5, r5, 8
+    addi r4, r4, -1
+    jnz r4, fill_a
+    mov r4, r30
+fill_b:
+    alloc.arena r6, r3
+    stx.64 r2, r6, r5
+    li  r7, 0
+    ldc r8, 4096
+rowb:
+    mul r21, r21, r20
+    shr r9, r21, r22
+    stx.64 r6, r9, r7
+    addi r7, r7, 8
+    addi r8, r8, -1
+    jnz r8, rowb
+    addi r5, r5, 8
+    addi r4, r4, -1
+    jnz r4, fill_b
+
+    li  r10, 32
+    alloc.arena r13, r10            ; two stages: b > 2^30, then FS_MIN
+    li  r9, 1                       ; FS_AND_GT col 1
+    st.16 r13, r9, 0
+    li  r9, 1
+    st.16 r13, r9, 2
+    ldc r9, 1073741824
+    st.64 r13, r9, 8
+    li  r9, 14                      ; FS_MIN col 0
+    st.16 r13, r9, 16
+    li  r10, 16
+    alloc.arena r15, r10            ; the terminal alone: FS_MAX col 0
+    li  r9, 15
+    st.16 r15, r9, 0
+
+    li  r10, 16
+    alloc.arena r11, r10
+    li  r10, 64
+    alloc.arena r12, r10
+    li  r14, 7
+    st.16 r12, r14, 0               ; kind = TV_FUSE
+    li  r14, 2
+    st.16 r12, r14, 2               ; acc  = TA_I64
+    ldc r14, 262144
+    st.32 r12, r14, 4               ; quantity = rows * max(filters, 1) = 262144
+    st.64 r12, r11, 8
+    st.64 r12, r2, 16
+    st.64 r12, r13, 24
+    li  r14, 2
+    st.64 r12, r14, 32              ; P0 = nstage
+    ldc r14, 64
+    st.64 r12, r14, 40              ; P1 = nchunk
+    ldc r14, 4096
+    st.64 r12, r14, 48              ; P2 = rows
+    vop r12
+    ld.64 r18, r11, 0
+    ld.64 r19, r11, 8
+
+    st.64 r12, r15, 24              ; the terminal alone over every row
+    li  r14, 1
+    st.64 r12, r14, 32
+    vop r12
+    ld.64 r23, r11, 0
+    ld.64 r24, r11, 8
+    halt

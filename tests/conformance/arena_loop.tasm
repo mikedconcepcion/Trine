@@ -1,0 +1,34 @@
+; 120 allocations in one compiled loop (sizes 1-40, by the turn), each one's first word written
+; with the turn (8 bytes and up) and read back; the references and lengths summed.
+.mem 16384
+        jmp  go
+go:
+        li   r20, 0
+        li   r21, 0
+        li   r22, 0
+        li   r23, 120
+        li   r24, 40
+lp:
+        addi r1, r23, -1
+        lt   r2, r1, r24
+        jnz  r2, ok
+        sub  r1, r1, r24
+        lt   r2, r1, r24
+        jnz  r2, ok
+        sub  r1, r1, r24
+ok:
+        addi r1, r1, 1
+        alloc.arena r5, r1
+        add  r20, r20, r5
+        rlen r6, r5
+        add  r21, r21, r6
+        li   r7, 8
+        lt   r7, r1, r7
+        jnz  r7, next
+        st.64 r5, r23, 0
+        ld.64 r8, r5, 0
+        add  r22, r22, r8
+next:
+        addi r23, r23, -1
+        jnz  r23, lp
+        halt

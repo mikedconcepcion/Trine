@@ -1,0 +1,5 @@
+; a forged reference of length 0 (off 64, gen 0) handed to `free`. Length 0 names no object: span, at the
+; free.
+        li   r2, 64                ; pc 0: off 64, len 0, gen 0
+        free r2                    ; pc 1: trap span
+        halt

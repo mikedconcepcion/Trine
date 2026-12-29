@@ -1,0 +1,17 @@
+; ldd outside a loop, the item read inside it: under --jit the
+; data reference is a cached base like any other. Sum 1..8 = 36.
+.data tbl
+        .i64 1, 2, 3, 4, 5, 6, 7, 8
+        ldd  r1, tbl
+        li   r2, 0
+        li   r3, 8
+        li   r4, 3
+        li   r5, 0
+loop:   shl  r6, r2, r4
+        ldx.64 r7, r1, r6
+        add  r5, r5, r7
+        addi r2, r2, 1
+        lt   r8, r2, r3
+        jnz  r8, loop
+        li   r1, 0
+        halt

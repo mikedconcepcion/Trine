@@ -1,0 +1,558 @@
+; ---- stage 6: the floats (jit_emit.c, SSE2 scalar double) and the dot products (jit_span.c) -----------
+; An operand with no XMM home (stage 13) comes through rax: movq xmm0 (or xmm1) from it, and a double result back
+; through canon_d, its NaN made the canonical one. AUX's byte is fadd's SSE opcode, or flt's and fle's setcc.
+
+k_fbin: mov  r1, r28                    ; fadd, fsub, fmul, fdiv: xmm0 = rB; op xmm0, rC's
+        li   r2, 0
+        call fxsrc
+        mov  r1, r0
+        call xmov0
+        mov  r1, r29
+        li   r2, 1
+        call fxsrc
+        mov  r5, r0
+        li   r1, 0xF2
+        li   r2, 0
+        ldx.8 r3, r57, r24
+        and  r3, r3, r39
+        li   r4, 0
+        call sse
+        jmp  fres
+k_fsqrt: mov r1, r28                    ; sqrtsd xmm0, xmm0
+        li   r2, 0
+        call fxsrc
+        mov  r1, r0
+        call xmov0
+        ldc  r1, 0xC0510FF2
+        li   r2, 4
+        call ebn
+        jmp  fres
+k_fneg: mov  r1, r28                    ; btc rax, 63: the sign bit, even of a NaN
+        call ld_a
+        ldc  r1, 0x3FF8BA0F48
+        li   r2, 5
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+k_i2f:  mov  r1, r28                    ; xorps xmm0, xmm0; cvtsi2sd xmm0, rax; then rA's home, or movq rax, xmm0
+        call ld_a
+        ldc  r1, 0xC02A0F48F2C0570F
+        li   r2, 8
+        call ebn
+        mov  r1, r27
+        call rxa
+        mov  r1, r27
+        jnz  r0, fxput
+        ldc  r1, 0xC07E0F4866
+        li   r2, 5
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+k_f2i:  save r8, r8                     ; cvttsd2si; INT64_MIN is an answer only for -2^63 itself
+        mov  r1, r28
+        li   r2, 0
+        call fxsrc
+        mov  r1, r0
+        call xmov0
+        ldd  r1, t_f2i1                 ; ... cmp rax, INT64_MIN; jne: an answer
+        call ebi
+        mov  r8, r44
+        li   r1, 0
+        call e32
+        ldd  r1, t_f2i2                 ; ucomisd xmm0, -2^63: a NaN, or not exactly it, traps float-domain
+        li   r2, 0x8B
+        li   r3, 17
+        call ec
+        li   r1, 0x84
+        li   r2, 17
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        mov  r1, r8
+        addi r2, r44, 0                 ; ctl:F2I
+        call poke_rel
+        mov  r1, r27
+        call st_a
+        ret
+k_fcmp: save r8, r8                     ; flt, fle: ucomisd rC's, rB's; seta / setae al; movzx rax, al
+        mov  r1, r28
+        li   r2, 0
+        call fxsrc
+        mov  r8, r0
+        mov  r1, r29
+        li   r2, 1
+        call fxsrc
+        li   r1, 0x66
+        li   r2, 0
+        li   r3, 0x2E
+        mov  r4, r0
+        mov  r5, r8
+        call sse
+        ldx.8 r16, r57, r24
+        and  r16, r16, r39
+        li   r17, 8
+        shl  r16, r16, r17
+        ldc  r1, 0xC0000F
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        ldc  r1, 0xC0B60F48
+        li   r2, 4
+        call ebn
+        mov  r1, r27
+        call st_a
+        ret
+k_feq:  save r8, r8                     ; ucomisd rB's, rC's; sete and setnp
+        mov  r1, r28
+        li   r2, 0
+        call fxsrc
+        mov  r8, r0
+        mov  r1, r29
+        li   r2, 1
+        call fxsrc
+        li   r1, 0x66
+        li   r2, 0
+        li   r3, 0x2E
+        mov  r4, r8
+        mov  r5, r0
+        call sse
+        ldd  r1, t_feq
+        call ebi
+        mov  r1, r27
+        call st_a
+        ret
+k_s2f:  save r8, r8                     ; cvtss2sd xmm0 from rB's home, or from eax through movd
+        mov  r1, r28
+        call rxa
+        mov  r8, r0
+        jz   r8, s2_f
+        ldc  r1, 0xC0570F               ; xorps xmm0, xmm0
+        li   r2, 3
+        call ebn
+        li   r1, 0xF3
+        li   r2, 0
+        li   r3, 0x5A
+        li   r4, 0
+        addi r5, r8, -1
+        call sse
+        jmp  s2_r
+s2_f:   mov  r1, r28
+        call ld_a
+        ldc  r1, 0xC05A0FF3C06E0F66
+        li   r2, 8
+        call ebn
+s2_r:   call fres
+        ret
+k_f2s:  save r8, r8                     ; cvtsd2ss from rB's; a NaN the canonical; into rA's home, or through eax
+        mov  r1, r28
+        li   r2, 1
+        call fxsrc
+        mov  r8, r0
+        mov  r1, r27
+        call rxa
+        jz   r0, f2s_f
+        ldc  r1, 0xC0570F               ; xorps xmm0, xmm0: the upper bits 0
+        li   r2, 3                      ; ctl:XDIRTYF2S
+        call ebn
+        li   r1, 0xF2
+        li   r2, 0
+        li   r3, 0x5A
+        li   r4, 0
+        mov  r5, r8
+        call sse
+        ldd  r1, t_f2sh
+        call ebi
+        mov  r1, r27
+        call fxput
+        ret
+f2s_f:  mov  r1, r8
+        call xmov0
+        ldd  r1, t_f2s
+        call ebi
+        mov  r1, r27
+        call st_a
+        ret
+k_vdot: mov  r1, r27                    ; vdot, vdot2 (.f32, .f32x16): n in rA
+        ldd  r2, t_sp0
+        call khead
+        call vdot
+        mov  r1, r27
+        jmp  st_a
+
+; ldxm: r1 a guest register, r2 an xmm (0 or 1): mov rax, its place; movq xmmX, rax (ld_xmm)
+ldxm:   save r8, r8
+        mov  r8, r2
+        call ld_a
+        li   r16, 3
+        shl  r16, r8, r16
+        addi r16, r16, 0xC0
+        li   r17, 32
+        shl  r16, r16, r17
+        ldc  r1, 0x6E0F4866
+        or   r1, r1, r16
+        li   r2, 5
+        call ebn
+        ret
+; canon: rax = xmm0's bits, a NaN the canonical one (canon_d).  fres: xmm0, a double, into rA (fx_res): through
+; canon, or with a home a NaN made the canonical one in xmm0, then fxput
+canon:  ldd  r1, t_canon
+        call ebi
+        ldc  r1, 0x7FF8000000000000     ; ctl:CANON
+        jmp  movabs_a
+fres:   mov  r1, r27
+        call rxa
+        jnz  r0, fr_h
+        call canon
+        mov  r1, r27
+        jmp  st_a
+fr_h:   ldd  r1, t_fnan
+        call ebi
+        ldc  r1, 0x7FF8000000000000
+        call movabs_a
+        ldc  r1, 0xC06E0F4866           ; movq xmm0, rax
+        li   r2, 5
+        call ebn
+        mov  r1, r27
+        jmp  fxput
+
+; ---- stage 13: the XMM homes in the float templates (jit_x64.h's fx_src, fx_put, sse_rr, sse_rm) ----
+; fxsrc: r1 a guest register, r2 an xmm (0 or 1) -> r0 the XMM register holding it: its home, or xmm r2 through rax
+fxsrc:  save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        call rxa
+        jz   r0, fs_l
+        addi r0, r0, -1
+        ret
+fs_l:   mov  r1, r8
+        mov  r2, r9
+        call ldxm
+        mov  r0, r9
+        ret
+; xmov0: r1 an XMM register -> movaps xmm0, it; nothing when it is xmm0
+xmov0:  jz   r1, xm_d
+        mov  r5, r1
+        li   r1, 0
+        li   r2, 0
+        li   r3, 0x28
+        li   r4, 0
+        jmp  sse
+xm_d:   ret
+; fxput: r1 a guest register with a home -> movaps the home, xmm0; movsd [rbx + 8 r], xmm0 (write-through)
+fxput:  save r8, r8
+        mov  r8, r1
+        call rxa
+        addi r4, r0, -1
+        li   r1, 0
+        li   r2, 0
+        li   r3, 0x28
+        li   r5, 0
+        call sse
+        li   r1, 0xF2
+        li   r2, 0x11
+        li   r3, 0
+        mov  r4, r8
+        call ssm                        ; ctl:XNOWT
+        ret
+; sse: r1 a prefix (0 none), r2 REX.W (0 or 8), r3 an opcode, r4 reg, r5 rm (0-15) -> [pfx] [REX] 0F op ModRM
+sse:    save r8, r9
+        li   r8, 0                      ; the bytes, r9 their bits
+        li   r9, 0
+        jz   r1, se_1
+        mov  r8, r1
+        li   r9, 8
+se_1:   li   r17, 8
+        lt   r18, r4, r17
+        jnz  r18, se_2
+        addi r2, r2, 4
+se_2:   lt   r18, r5, r17
+        jnz  r18, se_3
+        addi r2, r2, 1
+se_3:   jz   r2, se_4
+        addi r2, r2, 0x40
+        shl  r16, r2, r9
+        or   r8, r8, r16
+        addi r9, r9, 8
+se_4:   li   r16, 8
+        shl  r16, r3, r16
+        addi r16, r16, 15
+        shl  r16, r16, r9
+        or   r8, r8, r16
+        addi r9, r9, 16
+        li   r17, 7
+        and  r16, r4, r17
+        li   r18, 3
+        shl  r16, r16, r18
+        and  r18, r5, r17
+        or   r16, r16, r18
+        addi r16, r16, 0xC0
+        shl  r16, r16, r9
+        or   r1, r8, r16
+        addi r9, r9, 8
+        li   r16, 3
+        shr  r2, r9, r16
+        call ebn
+        ret
+; ssm: r1 a prefix, r2 an opcode, r3 an xmm (0-15), r4 a guest register -> pfx [44] 0F op ModRM [rbx + 8 r] (sse_rm)
+ssm:    save r8, r8
+        mov  r8, r4
+        li   r16, 8
+        lt   r16, r3, r16
+        li   r17, 8
+        jnz  r16, sm_1
+        li   r16, 0x44
+        shl  r16, r16, r17
+        or   r1, r1, r16
+        li   r17, 16
+sm_1:   li   r16, 8
+        shl  r16, r2, r16
+        addi r16, r16, 15
+        shl  r16, r16, r17
+        or   r1, r1, r16
+        addi r17, r17, 16
+        li   r16, 7
+        and  r16, r3, r16
+        li   r18, 3
+        shl  r16, r16, r18
+        addi r16, r16, 0x83
+        shl  r16, r16, r17
+        or   r1, r1, r16
+        addi r17, r17, 8
+        li   r16, 3
+        shr  r2, r17, r16
+        call ebn
+        li   r16, 3
+        shl  r1, r8, r16
+        call e32
+        ret
+
+; vdot (emit_vdot): n at most 16,383; x at (rB, rB+1) into r9, y at (rC, rC+1) into rax; ceil(4n / 32) extra
+; steps. The x16 forms: 16 elements a turn by vfmadd231ps, the lanes summed in order; then the scalar loop.
+vdot:   save r8, r12
+        li   r16, 0x76
+        eq   r8, r24, r16
+        li   r16, 0x78
+        eq   r16, r24, r16
+        or   r8, r8, r16                ; x16
+        li   r16, 0x77
+        lt   r9, r24, r16
+        li   r16, 1
+        xor  r9, r9, r16                ; two: vdot2
+        ldd  r1, t_vd1
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: the bytes
+        li   r2, 4
+        call ebn
+        call srcref
+        mov  r1, r29
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r29, 1
+        call ld_to
+        li   r1, 2
+        call copy_ref
+        ldd  r1, t_vd2
+        call ebi
+        jz   r8, vd_sc
+        li   r10, 0                     ; vxorps ymmk: +0
+        li   r11, 2
+        jz   r9, vd_z
+        li   r11, 4
+vd_z:   li   r1, 0x457
+        mov  r2, r10
+        mov  r3, r10
+        mov  r4, r10
+        call yop
+        addi r10, r10, 1
+        lt   r16, r10, r11
+        jnz  r16, vd_z
+        ldd  r1, t_vd3                  ; rcx = rdx & -64; jz: under 16
+        call ebi
+        mov  r10, r44
+        li   r1, 0
+        call e32
+        ldc  r1, 0xC9014C               ; add rcx, r9: the blocks' end
+        li   r2, 3
+        call ebn
+        mov  r11, r44
+        li   r1, 0x410                  ; vmovups ymm4, [r9]; ymm5, [r9+32]
+        li   r2, 4
+        li   r3, 0
+        li   r4, 0
+        call ymem
+        li   r1, 0x410
+        li   r2, 5
+        li   r3, 0
+        li   r4, 32
+        call ymem
+        jz   r9, vd_1
+        li   r1, 0x9B8                  ; vfmadd231ps ymm2, ymm4, ymm4; ymm3, ymm5, ymm5
+        li   r2, 2
+        li   r3, 4
+        li   r4, 4
+        call yop
+        li   r1, 0x9B8
+        li   r2, 3
+        li   r3, 5
+        li   r4, 5
+        call yop
+vd_1:   li   r1, 0x9B8                  ; vfmadd231ps ymm0, ymm4, [rax]; ymm1, ymm5, [rax+32]
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        call ymem_rax
+        li   r1, 0x9B8
+        li   r2, 1
+        li   r3, 5
+        li   r4, 32
+        call ymem_rax
+        ldd  r1, t_vd4                  ; add r9, 64; add rax, 64; cmp r9, rcx; jb: the next turn
+        call ebi
+        sub  r1, r11, r44
+        addi r1, r1, -4
+        call e32
+        mov  r1, r10
+        mov  r2, r44
+        call poke_rel
+        li   r1, 0x458                  ; vaddps ymm0, ymm0, ymm1: T
+        li   r2, 0
+        li   r3, 0
+        li   r4, 1
+        call yop
+        li   r1, 0xD19                  ; vextractf128 xmm1, ymm0, 1
+        li   r2, 0
+        li   r3, 0
+        li   r4, 1
+        call yop
+        li   r1, 1
+        call e8
+        li   r1, 4                      ; xmm4 = s
+        li   r2, 0
+        li   r3, 1
+        li   r4, 5
+        call hsum8
+        jz   r9, vd_2
+        li   r1, 0x458                  ; vaddps ymm2, ymm2, ymm3: U
+        li   r2, 2
+        li   r3, 2
+        li   r4, 3
+        call yop
+        li   r1, 0xD19                  ; vextractf128 xmm3, ymm2, 1
+        li   r2, 2
+        li   r3, 0
+        li   r4, 3
+        call yop
+        li   r1, 1
+        call e8
+        li   r1, 0                      ; xmm0 = r
+        li   r2, 2
+        li   r3, 3
+        li   r4, 1
+        call hsum8
+vd_2:   ldc  r1, 0x3FE28377F8C5         ; vzeroupper; and edx, 63: the rest's bytes
+        li   r2, 6
+        call ebn
+        jmp  vd_lp
+vd_sc:  ldc  r1, 0xE4570F               ; xorps xmm4, xmm4: s = +0
+        li   r2, 3
+        call ebn
+        jz   r9, vd_lp
+        ldc  r1, 0xC0570F               ; xorps xmm0, xmm0: r = +0
+        li   r2, 3
+        call ebn
+vd_lp:  ldd  r1, t_sp5                  ; the scalar loop: lea rcx, [r9+rdx]; cmp r9, rcx; jae
+        call ebi
+        mov  r10, r44
+        li   r1, 0
+        call e8
+        mov  r11, r44
+        ldd  r1, t_vd5                  ; s += x * y, in binary32
+        call ebi
+        jz   r9, vd_3
+        ldc  r1, 0xC5580FF3ED590FF3     ; r += x * x
+        li   r2, 8
+        call ebn
+vd_3:   ldd  r1, t_vd6                  ; add r9, 4; add rax, 4; cmp r9, rcx; jb
+        call ebi
+        mov  r1, r11
+        call back8
+        mov  r1, r10
+        call patch8
+        jz   r9, vd_4
+        ldc  r1, 0xC05A0FF3             ; cvtss2sd xmm0, xmm0: rA+1 = x.x
+        li   r2, 4
+        call ebn
+        call canon
+        addi r1, r27, 1
+        call st_a
+vd_4:   ldc  r1, 0xC45A0FF3             ; cvtss2sd xmm0, xmm4: the result in rax
+        li   r2, 4
+        call ebn
+        call canon
+        ret
+
+; hsum8: r1 dst, r2 lo, r3 hi, r4 tmp: xmm dst = the eight lanes of (lo, hi) added in order (vpermilps; vaddss)
+hsum8:  save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        li   r12, 0
+hs_l:   li   r1, 0xD04
+        mov  r2, r8
+        jz   r12, hs_1
+        mov  r2, r11
+hs_1:   li   r3, 0
+        mov  r4, r9
+        li   r16, 4
+        lt   r16, r12, r16
+        jnz  r16, hs_2
+        mov  r4, r10
+hs_2:   call xop
+        li   r16, 3
+        and  r1, r12, r16
+        call e8
+        jz   r12, hs_3
+        li   r1, 0x658
+        mov  r2, r8
+        mov  r3, r8
+        mov  r4, r11
+        call xop
+hs_3:   addi r12, r12, 1
+        li   r16, 8
+        lt   r16, r12, r16
+        jnz  r16, hs_l
+        ret
+
+.data t_canon                   ; movq rax, xmm0; ucomisd xmm0, xmm0; jnp +10 (then movabs rax, the NaN)
+.byte 0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x66, 0x0F, 0x2E, 0xC0, 0x7B, 0x0A
+.data t_i2f                     ; xorps xmm0, xmm0; cvtsi2sd xmm0, rax; movq rax, xmm0
+.byte 0x0F, 0x57, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0
+.data t_f2i1                    ; cvttsd2si rax, xmm0; movabs rdx, INT64_MIN; cmp rax, rdx; jne (rel32 follows)
+.byte 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x48, 0x39, 0xD0
+.byte 0x0F, 0x85
+.data t_f2i2                    ; movabs rdx, -2^63 as a double; movq xmm1, rdx; ucomisd xmm0, xmm1
+.byte 0x48, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0xC3, 0x66, 0x48, 0x0F, 0x6E, 0xCA, 0x66, 0x0F, 0x2E
+.byte 0xC1
+.data t_feq                     ; (after ucomisd) sete al; setnp cl; and al, cl; movzx rax, al
+.byte 0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8, 0x48, 0x0F, 0xB6, 0xC0
+.data t_f2s                     ; cvtsd2ss xmm0, xmm0; movd eax, xmm0; ucomiss xmm0, xmm0; jnp +5; mov eax, the NaN
+.byte 0xF2, 0x0F, 0x5A, 0xC0, 0x66, 0x0F, 0x7E, 0xC0, 0x0F, 0x2E, 0xC0, 0x7B, 0x05, 0xB8, 0x00, 0x00, 0xC0, 0x7F
+.data t_f2sh                    ; into a home: ucomiss xmm0, xmm0; jnp +9; mov eax, the NaN; movd xmm0, eax
+.byte 0x0F, 0x2E, 0xC0, 0x7B, 0x09, 0xB8, 0x00, 0x00, 0xC0, 0x7F, 0x66, 0x0F, 0x6E, 0xC0
+.data t_fnan                    ; ucomisd xmm0, xmm0; jnp +15 (then movabs rax, the NaN; movq xmm0, rax)
+.byte 0x66, 0x0F, 0x2E, 0xC0, 0x7B, 0x0F
+.data t_vd1                     ; cmp rdx, 16383
+.byte 0x48, 0x81, 0xFA, 0xFF, 0x3F, 0x00, 0x00
+.data t_vd2                     ; r8 = (4n + 28) / 32; add r15, r8
+.byte 0x49, 0x89, 0xD0, 0x49, 0x83, 0xC0, 0x1C, 0x49, 0xC1, 0xE8, 0x05, 0x4D, 0x01, 0xC7
+.data t_vd3                     ; rcx = rdx & -64; jz (rel32 follows)
+.byte 0x48, 0x89, 0xD1, 0x48, 0x83, 0xE1, 0xC0, 0x0F, 0x84
+.data t_vd4                     ; add r9, 64; add rax, 64; cmp r9, rcx; jb (rel32 follows)
+.byte 0x49, 0x83, 0xC1, 0x40, 0x48, 0x83, 0xC0, 0x40, 0x49, 0x39, 0xC9, 0x0F, 0x82
+.data t_vd5                     ; movss xmm5, [r9]; movss xmm1, [rax]; mulss xmm1, xmm5; addss xmm4, xmm1
+.byte 0xF3, 0x41, 0x0F, 0x10, 0x29, 0xF3, 0x0F, 0x10, 0x08, 0xF3, 0x0F, 0x59, 0xCD, 0xF3, 0x0F, 0x58, 0xE1
+.data t_vd6                     ; add r9, 4; add rax, 4; cmp r9, rcx; jb
+.byte 0x49, 0x83, 0xC1, 0x04, 0x48, 0x83, 0xC0, 0x04, 0x49, 0x39, 0xC9, 0x72

@@ -1,0 +1,5 @@
+; the same forged reference, written through: trap epoch.
+        ldc  r2, 34359738496       ; off 64, len 8, gen 0
+        li   r4, 7
+        st.64 r2, r4, 0            ; pc 2: trap epoch
+        halt

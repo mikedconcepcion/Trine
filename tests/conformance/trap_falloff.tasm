@@ -1,0 +1,2 @@
+; no halt: execution runs off the end into the loader's sentinel
+    li r1, 1

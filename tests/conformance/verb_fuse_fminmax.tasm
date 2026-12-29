@@ -1,0 +1,151 @@
+; FUSE's FMIN and FMAX terminals: binary64 in IEEE 754's totalOrder,
+;   -NaN < -inf < ... < -0 < +0 < ... < +inf < +NaN
+;
+;   row  a                     its bits              b
+;    0   +0.0                  0x0000000000000000    3
+;    1   -0.0                  0x8000000000000000    3
+;    2   1.5                   0x3FF8000000000000    2
+;    3   -inf                  0xFFF0000000000000    1
+;    4   +NaN                  0x7FF8000000000000    0
+;    5   -NaN                  0xFFF8000000000000    0
+;    6   +inf                  0x7FF0000000000000    1
+;    7   4.9e-324 (subnormal)  0x0000000000000001    3
+;
+;   FMIN, FMAX over                count  FMIN                         FMAX
+;   every row (the terminal alone)   8    -NaN  -2251799813685248      +NaN 9221120237041090560
+;   b > 0 (rows 0-3, 6, 7)           6    -inf  -4503599627370496      +inf 9218868437227405312
+;   b > 1 (rows 0, 1, 2, 7)          4    -0    -9223372036854775808   1.5  4609434218613702656
+;   b > 2 (rows 0, 1, 7)             3    -0    -9223372036854775808   4.9e-324  1
+;   b > 3 (no row)                   0    the order's ends: 9223372036854775807 and -1
+;
+; Each line is one a `<` on doubles answers differently: it never picks a NaN (first line: -inf and +inf), and
+; with +0 before -0 it keeps +0 (third and fourth lines). The values print as their bits, as signed integers.
+;;needs float
+.mem 65536
+.entry main
+main:
+    li  r1, 64
+    alloc.arena r2, r1              ; column a, one chunk of 8 rows
+    alloc.arena r3, r1              ; column b
+    li  r4, 16
+    alloc.arena r5, r4              ; column vector [a0, b0], column-major
+    alloc.arena r6, r4              ; destination: count, value
+    alloc.arena r12, r4             ; one stage: the terminal alone
+    li  r7, 32
+    alloc.arena r8, r7              ; two stages: b > imm, then the terminal
+    li  r10, 64
+    alloc.arena r11, r10            ; the descriptor
+
+    ldc r9, 0x8000000000000000
+    st.64 r2, r9, 8
+    ldc r9, 0x3FF8000000000000
+    st.64 r2, r9, 16
+    ldc r9, 0xFFF0000000000000
+    st.64 r2, r9, 24
+    ldc r9, 0x7FF8000000000000
+    st.64 r2, r9, 32
+    ldc r9, 0xFFF8000000000000
+    st.64 r2, r9, 40
+    ldc r9, 0x7FF0000000000000
+    st.64 r2, r9, 48
+    li  r9, 1
+    st.64 r2, r9, 56
+    li  r9, 3
+    st.64 r3, r9, 0
+    st.64 r3, r9, 8
+    st.64 r3, r9, 56
+    li  r9, 2
+    st.64 r3, r9, 16
+    li  r9, 1
+    st.64 r3, r9, 24
+    st.64 r3, r9, 48
+    st.64 r5, r2, 0
+    st.64 r5, r3, 8
+
+    li  r13, 1                      ; the terminal alone
+    li  r15, 0
+    li  r14, 16                     ; FS_FMIN
+    call fz
+    mov r20, r16
+    mov r21, r17
+    li  r14, 17                     ; FS_FMAX
+    call fz
+    mov r22, r16
+    mov r23, r17
+    li  r13, 2                      ; b > 0
+    li  r14, 16
+    call fz
+    mov r24, r16
+    mov r25, r17
+    li  r14, 17
+    call fz
+    mov r26, r16
+    mov r27, r17
+    li  r15, 1                      ; b > 1
+    li  r14, 16
+    call fz
+    mov r28, r16
+    mov r29, r17
+    li  r14, 17
+    call fz
+    mov r30, r16
+    mov r31, r17
+    li  r15, 2                      ; b > 2
+    li  r14, 16
+    call fz
+    mov r32, r16
+    mov r33, r17
+    li  r14, 17
+    call fz
+    mov r34, r16
+    mov r35, r17
+    li  r15, 3                      ; b > 3: no row
+    li  r14, 16
+    call fz
+    mov r36, r16
+    mov r37, r17
+    li  r14, 17
+    call fz
+    mov r38, r16
+    mov r39, r17
+
+    li  r2, 0
+    li  r3, 0
+    li  r5, 0
+    li  r6, 0
+    li  r8, 0
+    li  r11, 0
+    li  r12, 0
+    halt
+
+; r13 nstage (1 or 2), r14 the terminal, r15 the filter's imm; returns r16 count, r17 value
+fz:
+    li  r9, 1
+    st.16 r8, r9, 0                 ; stage 0: FS_AND_GT, col 1, imm r15
+    st.16 r8, r9, 2
+    st.64 r8, r15, 8
+    st.16 r8, r14, 16               ; stage 1: the terminal, col 0
+    st.16 r12, r14, 0               ; the terminal alone, col 0
+    li  r9, 7
+    st.16 r11, r9, 0                ; kind = TV_FUSE
+    li  r9, 2
+    st.16 r11, r9, 2                ; acc = TA_I64
+    li  r9, 8
+    st.32 r11, r9, 4                ; quantity = 8 rows x max(filters, 1) = 8
+    st.64 r11, r6, 8                ; REF0
+    st.64 r11, r5, 16               ; REF1
+    st.64 r11, r8, 24               ; REF2 = two stages ...
+    li  r9, 1
+    eq  r9, r13, r9
+    jz  r9, fz_n
+    st.64 r11, r12, 24              ; ... or the terminal alone
+fz_n:
+    st.64 r11, r13, 32              ; P0 = nstage
+    li  r9, 1
+    st.64 r11, r9, 40               ; P1 = nchunk
+    li  r9, 8
+    st.64 r11, r9, 48               ; P2 = rows
+    vop r11
+    ld.64 r16, r6, 0
+    ld.64 r17, r6, 8
+    ret

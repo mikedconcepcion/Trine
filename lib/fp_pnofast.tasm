@@ -1,0 +1,6 @@
+; lib/fp_pnofast.tasm: lib/fp_print.tasm without the fast paths, for an integer-only engine: every number
+; takes the general method. An engine with floats joins lib/fp_pfast.tasm instead.
+fp_gfast:                               ; r0 0: the general method
+fp_ffast:
+        li   r0, 0
+        ret

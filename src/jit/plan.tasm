@@ -1,0 +1,682 @@
+; A reference used by ld.64, st.64, ldx or stx and never written in the region is covered region-wide. One
+; that is written must have every use inside a loop that does not write it and that no branch from outside
+; enters past its head; that loop's head is a guard site. Otherwise it is not cached. Up to three references
+; get the slots R12-R14, ranked by uses weighted 16^depth, stored-through first. A store through a reference
+; without a slot caches nothing in the region. NEED says, at each pc, which slots a use can reach before an
+; end; a door checks only those. the same plan with less work. One pass over the region gathers what the rest
+; asks: each word's written register, the accesses, the stores under the store rule, each target's lowest and
+; highest branch source, and the loops; the rest walks those lists. A register covered region-wide is a bit of
+; ALLCOV, not a bit at every pc. stage 8: A written reference that qualify refuses is covered everywhere with
+; no guard site (RGM), and a store through a reference without a slot is checked instead of clearing the
+; slots.
+;
+; ST, past main.tasm's fields: +128 ncache   +136 stored (a bit a slot)   +144 hoistable   +152 +160 +168 the slots'
+;   registers   +176 +184 +192 their spans   +200 GS, +208 GC: 8 bytes a pc from LO, bit r: r's guard site, r covered
+;   in a loop (with ALLCOV, GC)   +216 LOOPEND (a word a pc from LO: the furthest branch back to it, 0 none)   +224 NEED
+;   (a byte a pc from LO: bits 0-2 a use, 4-6 a hoisted store)   +232 LBLB (a word a pc: past the pre-header guards;
+;   LBL is before them)   +240 DD (a word a pc from LO, two more: the loops' depth as a difference)   +248 WM (8 bytes a
+;   pc from LO: the registers a loop headed there writes)   +256 slot_of (a byte a register: the slot + 1)   +320
+;   written (a byte a register)   +384 uses   +640 span   +896 umin   +1152 umax (a word a register)   +1408 rank (8
+;   bytes a register)   +1920 BY (a byte a pc from LO: 0 not yet, 1 a loop no branch bypasses, 2 one that is bypassed)
+;   +1928 ZERO (32 KiB of zeros: copy's source, to clear a list)   +1936 WR (a byte a pc from LO: the register the word
+;   writes + 1, 0 none)   +1944 AC, +1952 their count (a word an access: its pc << 7 | 64 for a load | its reference)
+;   +1960 SRC (8 bytes a pc from LO: the lowest branch source to it + 1 << 32 | the highest + 1, 0 none)   +1976 HD,
+;   +1984 their count (a word a loop head, ascending)   +1992 SR, +2000 their count (a byte a store under the store
+;   rule: its rA)   +2008 a vdot2 seen   +2016 ALLCOV (the registers never written: covered at every pc)   +2024 UNDO,
+;   +2032 their count (the loops marked for the register being qualified: head << 32 | end)   +2040 RGM (the
+;   re-guarded registers: covered at every pc, no guard site)   +2048 NW (8 bytes a pc from LO: needwalk's facts)
+;   +2056 to +2088: the door cost's (dc.tasm)
+;   +2096 to +2160: the twins' (twin.tasm)
+;   +2168 to +2224: the loop registers' (ra.tasm)
+; The opcode facts are tables made from jit_x64.h's own predicates (t_opf, t_opg: opfacts.tasm, generated).
+
+; opf: r1 an opcode -> r0 its facts: bits 0-1 writes_reg (0 unknown, 1 rA, 2 none, 3 rC), 2 is_branch, 3 guard_end,
+; 4 op_hstore, 5 ld.64/st.64/ldx/stx, 6 its reference is rB (a load), 7 the store rule's
+opf:    ldd  r16, t_opf
+        ldx.8 r0, r16, r1
+        and  r0, r0, r39
+        ret
+; opg: r1 an opcode -> r0 bits 0-3 x_width, 4 uses_ref through rB, 5 through rA, 6 writes_reg2
+opg:    ldd  r16, t_opg
+        ldx.8 r0, r16, r1
+        and  r0, r0, r39
+        ret
+; wreg: r1 a word, r2 its facts -> r0 the register it writes, -1 none, -2 unknown (writes_reg)
+wreg:   li   r16, 3
+        and  r16, r2, r16
+        li   r0, -2
+        jz   r16, wr_d
+        li   r0, -1
+        li   r17, 2
+        eq   r17, r16, r17
+        jnz  r17, wr_d
+        li   r17, 8
+        li   r18, 3
+        eq   r18, r16, r18
+        jz   r18, wr_s
+        li   r17, 20
+wr_s:   shr  r0, r1, r17
+        li   r17, 63
+        and  r0, r0, r17
+wr_d:   ret
+; aref: r1 a word, r2 its facts -> r0 the reference of ld.64/st.64/ldx/stx: rB for a load, else rA
+aref:   li   r17, 8
+        li   r16, 64
+        and  r16, r2, r16
+        jz   r16, ar_s
+        li   r17, 14
+ar_s:   shr  r0, r1, r17
+        li   r17, 63
+        and  r0, r0, r17
+        ret
+; wd_at: r1 a pc -> r0 its word (sign-extended), r1 its facts
+wd_at:  save r8, r8
+        mov  r2, r1
+        mov  r1, r41
+        call gets32
+        mov  r8, r0
+        and  r1, r0, r39
+        call opf
+        mov  r1, r0
+        mov  r0, r8
+        ret
+; put64: r1 a directory, r2 an index, r3 the 8 bytes
+put64:  shl  r18, r2, r38
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r1, r16
+        and  r16, r18, r37
+        stx.64 r17, r3, r16
+        ret
+; lput: r1 an ST field holding a list's directory (its count at the field + 8), r2 the entry's width (2 a word, 3
+; 8 bytes, 0 a byte), r3 the entry -> appended
+lput:   ldx.64 r17, r62, r1
+        addi r16, r1, 8
+        ldx.64 r19, r62, r16
+        addi r20, r19, 1
+        stx.64 r62, r20, r16
+        shl  r18, r19, r2
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r17, r16
+        and  r16, r18, r37
+        li   r19, 2
+        eq   r19, r2, r19
+        jnz  r19, lp_4
+        jz   r2, lp_1
+        stx.64 r17, r3, r16
+        ret
+lp_4:   stx.32 r17, r3, r16
+        ret
+lp_1:   stx.8 r17, r3, r16
+        ret
+; czero: r1 an ST field holding a directory, r2 bytes -> its first r2 bytes zero (copy from ZERO, a chunk at a time)
+czero:  save r8, r10
+        ldx.64 r8, r62, r1
+        mov  r9, r2
+        li   r10, 0
+cz_l:   jz   r9, cz_d
+        ldx.64 r20, r8, r10
+        li   r21, 0
+        ld.64 r22, r62, 1928
+        li   r23, 0
+        li   r19, 32768
+        lt   r16, r9, r19
+        jz   r16, cz_n
+        mov  r19, r9
+cz_n:   copy r20, r22, r19
+        sub  r9, r9, r19
+        addi r10, r10, 8
+        jmp  cz_l
+cz_d:   ret
+; brange: r1 an ST field holding a directory of 8-byte entries, r2 the first index, r3 the last, r4 a mask, r5 0 to
+; set its bits there, 1 to clear them
+brange: save r8, r8
+        ldx.64 r8, r62, r1
+        li   r19, -1
+        xor  r19, r4, r19
+br_l:   lt   r16, r3, r2
+        jnz  r16, br_d
+        shl  r18, r2, r38
+        shr  r16, r18, r36
+        shl  r16, r16, r38
+        ldx.64 r17, r8, r16
+        and  r16, r18, r37
+        ldx.64 r20, r17, r16
+        jnz  r5, br_c
+        or   r20, r20, r4
+        jmp  br_s
+br_c:   and  r20, r20, r19
+br_s:   stx.64 r17, r20, r16
+        addi r2, r2, 1
+        jmp  br_l
+br_d:   ret
+
+; plan: the region LO-HI's plan, in ST
+plan:   save r8, r15
+        li   r8, 0                      ; each register's facts cleared
+pl_c:   li   r16, 64
+        lt   r16, r8, r16
+        jz   r16, pl_c2
+        li   r18, 0
+        addi r17, r8, 256
+        stx.8 r62, r18, r17
+        addi r17, r8, 320
+        stx.8 r62, r18, r17
+        li   r16, 2
+        shl  r17, r8, r16
+        addi r19, r17, 384
+        stx.32 r62, r18, r19
+        addi r19, r17, 640
+        stx.32 r62, r18, r19
+        addi r19, r17, 896
+        stx.32 r62, r60, r19            ; umin = HI
+        addi r19, r17, 1152
+        stx.32 r62, r59, r19            ; umax = LO
+        shl  r17, r8, r38
+        addi r19, r17, 1408
+        stx.64 r62, r18, r19
+        addi r8, r8, 1
+        jmp  pl_c
+pl_c2:  li   r16, 0
+        st.64 r62, r16, 128
+        st.64 r62, r16, 136
+        st.64 r62, r16, 1952
+        st.64 r62, r16, 1984
+        st.64 r62, r16, 2000
+        st.64 r62, r16, 2008
+        st.64 r62, r16, 2016
+        st.64 r62, r16, 2040
+        li   r16, 1
+        st.64 r62, r16, 144
+        sub  r9, r60, r59               ; the region's lists cleared
+        li   r1, 216
+        addi r2, r9, 1
+        li   r16, 2
+        shl  r2, r2, r16
+        call czero
+        li   r1, 224
+        addi r2, r9, 1
+        call czero
+        li   r1, 240
+        addi r2, r9, 2
+        li   r16, 2
+        shl  r2, r2, r16
+        call czero
+        li   r1, 200
+        shl  r2, r9, r38
+        call czero
+        li   r1, 208
+        shl  r2, r9, r38
+        call czero
+        li   r1, 248
+        shl  r2, r9, r38
+        call czero
+        li   r1, 1960
+        shl  r2, r9, r38
+        call czero
+        li   r1, 1920
+        mov  r2, r9
+        call czero
+        mov  r8, r59                    ; the one pass
+p1_l:   lt   r16, r8, r60
+        jz   r16, p1b
+        mov  r1, r41
+        mov  r2, r8
+        call gets32
+        mov  r10, r0                    ; the word
+        and  r11, r10, r39
+        ldd  r16, t_opf
+        ldx.8 r12, r16, r11
+        and  r12, r12, r39              ; its facts
+        ldd  r16, t_opg
+        ldx.8 r13, r16, r11
+        and  r13, r13, r39              ; and the others
+        mov  r1, r10
+        mov  r2, r12
+        call wreg
+        mov  r14, r0
+        li   r16, -2
+        ne   r16, r14, r16
+        jnz  r16, p1_k
+        li   r16, 0                     ; an unknown op: nothing hoisted
+        st.64 r62, r16, 144
+        li   r14, -1
+p1_k:   ld.64 r1, r62, 1936
+        sub  r2, r8, r59
+        addi r3, r14, 1
+        call put8
+        li   r16, 0
+        lt   r16, r14, r16
+        jnz  r16, p1_a
+        addi r17, r14, 320
+        li   r16, 1
+        stx.8 r62, r16, r17             ; written
+p1_a:   li   r16, 32
+        and  r16, r12, r16
+        jz   r16, p1_s
+        mov  r1, r10
+        mov  r2, r12
+        call aref
+        mov  r14, r0
+        li   r16, 2
+        shl  r15, r14, r16
+        addi r17, r15, 896
+        ldx.32 r16, r62, r17
+        lt   r18, r8, r16
+        jz   r18, p1_mx
+        stx.32 r62, r8, r17             ; umin
+p1_mx:  addi r17, r15, 1152
+        ldx.32 r16, r62, r17
+        lt   r18, r16, r8
+        jz   r18, p1_u
+        stx.32 r62, r8, r17             ; umax
+p1_u:   addi r17, r15, 384
+        ldx.32 r16, r62, r17
+        addi r16, r16, 1
+        stx.32 r62, r16, r17            ; uses
+        li   r16, 15
+        and  r16, r13, r16              ; x_width
+        jnz  r16, p1_sp
+        li   r16, 20                    ; ld.64, st.64: the offset + 8
+        shr  r16, r10, r16
+        li   r17, 4095
+        and  r16, r16, r17
+        addi r16, r16, 8
+p1_sp:  addi r17, r15, 640
+        ldx.32 r18, r62, r17
+        lt   r19, r18, r16
+        jz   r19, p1_ac
+        stx.32 r62, r16, r17            ; span
+p1_ac:  li   r16, 7                     ; AC
+        shl  r3, r8, r16
+        li   r16, 64
+        and  r16, r12, r16
+        or   r3, r3, r16
+        or   r3, r3, r14
+        li   r1, 1944
+        li   r2, 2
+        call lput
+p1_s:   li   r16, 128                   ; SR
+        and  r16, r12, r16
+        jz   r16, p1_v
+        li   r16, 8
+        shr  r3, r10, r16
+        li   r16, 63
+        and  r3, r3, r16
+        li   r1, 1992
+        li   r2, 0
+        call lput
+p1_v:   li   r16, 64                    ; a vdot2
+        and  r16, r13, r16
+        jz   r16, p1_b
+        li   r16, 1
+        st.64 r62, r16, 2008
+p1_b:   li   r16, 4                     ; a branch to a target in the region: SRC, and LOOPEND when it goes back
+        and  r16, r12, r16
+        jz   r16, p1_n
+        li   r16, 14
+        sar  r16, r10, r16
+        add  r14, r8, r16
+        lt   r16, r14, r59
+        jnz  r16, p1_n
+        lt   r16, r14, r60
+        jz   r16, p1_n
+        ld.64 r1, r62, 1960
+        sub  r2, r14, r59
+        call get64
+        addi r3, r8, 1                  ; sources come in order: the first is the lowest, the last the highest
+        jnz  r0, p1_hi
+        li   r16, 32
+        shl  r16, r3, r16
+        or   r3, r3, r16
+        jmp  p1_sw
+p1_hi:  ldc  r16, 0xFFFFFFFF00000000
+        and  r16, r0, r16
+        or   r3, r3, r16
+p1_sw:  ld.64 r1, r62, 1960
+        sub  r2, r14, r59
+        call put64
+        lt   r16, r8, r14
+        jnz  r16, p1_n
+        ld.64 r1, r62, 216
+        sub  r2, r14, r59
+        call get32
+        lt   r16, r0, r8
+        jz   r16, p1_n
+        ld.64 r1, r62, 216
+        sub  r2, r14, r59
+        mov  r3, r8
+        call put32
+p1_n:   addi r8, r8, 1
+        jmp  p1_l
+p1b:    ld.64 r16, r62, 2008            ; vdot2 writes rA + 1 too: never cached
+        jz   r16, p2
+        mov  r8, r59
+p1b_l:  lt   r16, r8, r60
+        jz   r16, p2
+        mov  r1, r8
+        call wd_at
+        mov  r10, r0
+        and  r1, r0, r39
+        call opg
+        li   r16, 64
+        and  r16, r0, r16
+        jz   r16, p1b_n
+        li   r16, 8
+        shr  r16, r10, r16
+        li   r17, 63
+        and  r16, r16, r17
+        addi r16, r16, 1
+        li   r17, 0x7D                  ; vgroup's second is rA + 3
+        and  r18, r10, r39
+        ne   r17, r18, r17
+        jnz  r17, p1b_w
+        addi r16, r16, 2
+p1b_w:  li   r17, 64
+        lt   r17, r16, r17
+        jz   r17, p1b_n
+        addi r17, r16, 320
+        li   r18, 1
+        stx.8 r62, r18, r17
+        li   r17, 2
+        shl  r17, r16, r17
+        addi r17, r17, 384
+        li   r18, 0
+        stx.32 r62, r18, r17
+p1b_n:  addi r8, r8, 1
+        jmp  p1b_l
+p2:     ld.64 r16, r62, 144             ; the loops' heads, ascending
+        jz   r16, p3
+        li   r8, 0
+        sub  r9, r60, r59
+p2_l:   lt   r16, r8, r9
+        jz   r16, p3
+        ld.64 r1, r62, 216
+        mov  r2, r8
+        call get32
+        jz   r0, p2_n
+        li   r1, 1976
+        li   r2, 2
+        add  r3, r8, r59
+        call lput
+p2_n:   addi r8, r8, 1
+        jmp  p2_l
+p3:     ld.64 r16, r62, 144             ; where each reference's guard lives
+        jz   r16, p4
+        li   r8, 0
+p3_l:   li   r16, 64
+        lt   r16, r8, r16
+        jz   r16, p4
+        li   r16, 2
+        shl  r9, r8, r16
+        addi r17, r9, 384
+        ldx.32 r16, r62, r17
+        jz   r16, p3_n
+        addi r17, r9, 640
+        ldx.32 r16, r62, r17
+        li   r17, 65535
+        lt   r16, r17, r16
+        jnz  r16, p3_z
+        addi r17, r8, 320
+        ldx.8 r16, r62, r17
+        jnz  r16, p3_w
+        li   r16, 1                     ; never written: covered everywhere
+        shl  r16, r16, r8
+        ld.64 r17, r62, 2016
+        or   r17, r17, r16
+        st.64 r62, r17, 2016
+        jmp  p3_n
+p3_w:   mov  r1, r8
+        call qualify
+        jnz  r0, p3_n
+        mov  r1, r8                     ; refused: the loops it marked undone, then re-guarded
+        call uncover
+        li   r16, 1
+        shl  r16, r16, r8
+        ld.64 r17, r62, 2040
+        or   r17, r17, r16
+        st.64 r62, r17, 2040
+        jmp  p3_n                       ; ctl:RGREF
+p3_z:   addi r17, r9, 384
+        li   r16, 0
+        stx.32 r62, r16, r17
+p3_n:   addi r8, r8, 1
+        jmp  p3_l
+p4:     ld.64 r16, r62, 144
+        jz   r16, p6
+        ld.64 r16, r62, 2160            ; stage 10: a twin takes no slot, so nothing is ranked
+        jz   r16, p6
+        call rank
+        call doorcost                   ; stage 9 (dc.tasm): the rank becomes what a slot saves less what it costs
+        li   r8, 0                      ; the slots: the best rank, the lowest register of equal ones
+p5_k:   ld.64 r16, r62, 2160
+        lt   r16, r8, r16
+        jz   r16, p6
+        li   r9, 0
+        li   r10, 0
+        li   r11, 0
+p5_r:   li   r16, 64
+        lt   r16, r11, r16
+        jz   r16, p5_e
+        addi r17, r11, 256
+        ldx.8 r16, r62, r17
+        jnz  r16, p5_n
+        li   r16, 2
+        shl  r17, r11, r16
+        addi r17, r17, 384
+        ldx.32 r16, r62, r17
+        jz   r16, p5_n
+        shl  r17, r11, r38
+        addi r17, r17, 1408
+        ldx.64 r16, r62, r17
+        lt   r17, r10, r16              ; ctl:SLOTRANK
+        jz   r17, p5_n
+        mov  r10, r16
+        mov  r9, r11
+p5_n:   addi r11, r11, 1
+        jmp  p5_r
+p5_e:   jz   r10, p6
+        addi r16, r8, 1
+        addi r17, r9, 256
+        stx.8 r62, r16, r17
+        shl  r17, r8, r38
+        addi r17, r17, 152
+        stx.64 r62, r9, r17
+        li   r16, 2
+        shl  r16, r9, r16
+        addi r16, r16, 640
+        ldx.32 r16, r62, r16
+        shl  r17, r8, r38
+        addi r17, r17, 176
+        stx.64 r62, r16, r17
+        addi r8, r8, 1
+        st.64 r62, r8, 128
+        jmp  p5_k
+p6:     call storerule
+        call needwalk
+        ret
+
+; uncover: r1 a register -> its bit cleared where qualify set it: each marked loop's head in GS, the loop in GC
+uncover: save r8, r10
+        li   r16, 1
+        shl  r8, r16, r1
+        li   r9, 0
+uc_l:   ld.64 r16, r62, 2032
+        lt   r16, r9, r16
+        jz   r16, uc_d
+        ld.64 r1, r62, 2024
+        mov  r2, r9
+        call get64
+        li   r16, 32
+        shr  r10, r0, r16               ; the head
+        and  r17, r0, r35               ; the end
+        sub  r10, r10, r59
+        sub  r17, r17, r59
+        mov  r3, r17
+        li   r1, 208
+        mov  r2, r10
+        mov  r4, r8
+        li   r5, 1
+        call brange
+        li   r1, 200
+        mov  r2, r10
+        mov  r3, r10
+        mov  r4, r8
+        li   r5, 1
+        call brange
+        addi r9, r9, 1
+        jmp  uc_l
+uc_d:   ret
+
+; qualify: r1 a written register -> r0 1 when each of its uses lies in a loop that does not write it and that no
+; branch from outside enters past its head (each such loop's head marked a site, the loop covered), else 0
+qualify: save r8, r11
+        mov  r8, r1
+        li   r16, 0
+        st.64 r62, r16, 2032
+        li   r9, 0
+q_l:    ld.64 r16, r62, 1952
+        lt   r16, r9, r16
+        jz   r16, q_ok
+        ld.64 r1, r62, 1944
+        mov  r2, r9
+        call get32
+        li   r16, 63
+        and  r16, r0, r16
+        ne   r16, r16, r8
+        jnz  r16, q_n
+        li   r16, 7
+        shr  r10, r0, r16               ; a use
+        ld.64 r1, r62, 208
+        sub  r2, r10, r59
+        call get64
+        shr  r16, r0, r8
+        li   r17, 1
+        and  r16, r16, r17
+        jnz  r16, q_n                   ; in a loop marked already
+        mov  r1, r8
+        mov  r2, r10
+        call findloop
+        jz   r0, q_d
+q_n:    addi r9, r9, 1
+        jmp  q_l
+q_ok:   li   r0, 1
+q_d:    ret
+
+; findloop: r1 a register, r2 a use's pc -> r0 1 and the first loop (by head) that holds the use and qualifies,
+; marked; else 0
+findloop: save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        li   r10, 0
+fl_l:   ld.64 r16, r62, 1984
+        lt   r16, r10, r16
+        jz   r16, fl_no
+        ld.64 r1, r62, 1976
+        mov  r2, r10
+        call get32
+        mov  r12, r0                    ; a head
+        lt   r16, r9, r12
+        jnz  r16, fl_no                 ; past the use: so is every later head
+        ld.64 r1, r62, 216
+        sub  r2, r12, r59
+        call get32
+        mov  r11, r0                    ; its end
+        lt   r16, r11, r9
+        jnz  r16, fl_n
+        mov  r1, r12
+        mov  r2, r11
+        call loopinfo
+        li   r16, 2
+        eq   r16, r1, r16
+        jnz  r16, fl_n                  ; bypassed
+        shr  r16, r0, r8
+        li   r17, 1
+        and  r16, r16, r17
+        jnz  r16, fl_n                  ; it writes the register
+        li   r16, 1
+        shl  r4, r16, r8
+        li   r1, 200
+        sub  r2, r12, r59
+        mov  r3, r2
+        li   r5, 0
+        call brange
+        li   r16, 1
+        shl  r4, r16, r8
+        li   r1, 208
+        sub  r2, r12, r59
+        sub  r3, r11, r59
+        li   r5, 0
+        call brange
+        li   r16, 32
+        shl  r3, r12, r16
+        or   r3, r3, r11
+        li   r1, 2024
+        li   r2, 3
+        call lput
+        li   r0, 1
+        ret
+fl_n:   addi r10, r10, 1
+        jmp  fl_l
+fl_no:  li   r0, 0
+        ret
+
+; loopinfo: r1 a loop's head, r2 its end -> r0 the registers it writes (a mask), r1 1 no branch from outside it lands
+; past its head, 2 one does. Worked out once a loop (WM, BY), in one walk over it: WR for the writes, SRC for the
+; branches into it.
+loopinfo: save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        ld.64 r1, r62, 1920
+        sub  r2, r8, r59
+        call get8
+        jnz  r0, lp_k
+        li   r10, 0                     ; the writes
+        li   r12, 1                     ; no bypass yet
+        mov  r11, r8
+lp_w:   lt   r16, r9, r11
+        jnz  r16, lp_s
+        ld.64 r1, r62, 1936
+        sub  r2, r11, r59
+        call get8
+        jz   r0, lp_x
+        addi r16, r0, -1
+        li   r17, 1
+        shl  r17, r17, r16
+        or   r10, r10, r17
+lp_x:   eq   r16, r11, r8               ; a target past the head: a source outside the loop bypasses it
+        jnz  r16, lp_n
+        ld.64 r1, r62, 1960
+        sub  r2, r11, r59
+        call get64
+        jz   r0, lp_n
+        li   r16, 32
+        shr  r17, r0, r16
+        addi r17, r17, -1               ; the lowest source
+        lt   r17, r17, r8
+        and  r18, r0, r35
+        addi r18, r18, -1               ; the highest
+        lt   r18, r9, r18
+        or   r17, r17, r18
+        jz   r17, lp_n
+        li   r12, 2
+lp_n:   addi r11, r11, 1
+        jmp  lp_w
+lp_s:   ld.64 r1, r62, 248
+        sub  r2, r8, r59
+        mov  r3, r10
+        call put64
+        ld.64 r1, r62, 1920
+        sub  r2, r8, r59
+        mov  r3, r12
+        call put8
+lp_k:   ld.64 r1, r62, 1920
+        sub  r2, r8, r59
+        call get8
+        mov  r12, r0
+        ld.64 r1, r62, 248
+        sub  r2, r8, r59
+        call get64
+        mov  r1, r12
+        ret

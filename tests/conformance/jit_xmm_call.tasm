@@ -1,0 +1,41 @@
+;;needs float
+; a float loop that calls a function running its own float loop on other values. Both loops give their
+; float registers XMM homes from xmm6 up, so the callee's overwrite the caller's: the call comes back through its
+; return point's door, which loads the caller's homes again from the file. g also writes r2, a value the caller's
+; loop holds, so a door that kept the old home would show here too.
+;
+;   main: r3 += r1; r1 *= r2; g(); r3 += r10; r4 = r3 - r1, six times
+;   g:    r10 = r10 * r11 + ... four passes; r2 = r2 + r12 (r12 = 2^-4)
+.mem 4096
+.entry main
+main:
+    ldc r1, 0x3FF0000000000000
+    ldc r2, 0x3FE0000000000000
+    ldc r3, 0x0000000000000000
+    ldc r10, 0x3FF8000000000000
+    ldc r11, 0x3FE8000000000000
+    ldc r12, 0x3FB0000000000000
+    li r20, 0
+    li r21, 6
+loop:
+    fadd r3, r3, r1
+    fmul r1, r1, r2
+    call g
+    fadd r3, r3, r10
+    fsub r4, r3, r1
+    f2s r5, r4
+    s2f r5, r5
+    addi r20, r20, 1
+    lt r24, r20, r21
+    jnz r24, loop
+    halt
+g:  li r25, 4
+gl: fmul r10, r10, r11
+    fadd r11, r11, r12
+    f2s r13, r10
+    s2f r13, r13
+    fadd r10, r10, r13
+    addi r25, r25, -1
+    jnz r25, gl
+    fadd r2, r2, r12
+    ret

@@ -1,0 +1,597 @@
+; src/exe/bmain.tasm: the builder of Trine executables. An image on standard
+; input, options as its program arguments (bopt.tasm: trine run's --dump, --host, --grant, --replies); on standard
+; output a Windows PE executable that runs it with no engine and ends as `trine run` would, or on standard error
+; "trine exe: " and why not, then trap user 2. Refused: `vop`, which is never compiled.
+;
+; build.sh exe joins the JIT's files (src/jit, main first: its .func handlers keep their numbers), the loader
+; (load.tasm, lmsg.tasm, optab.tasm), lib/chunk.tasm, K's four images (build/kimg.tasm from kdump.tasm, for a
+; program with no host request; build/khimg.tasm, with khost.tasm; build/khfimg.tasm, with the files, Phases
+; 111-113; build/khwimg.tasm, with kwait.tasm), pe.tasm, stub.tasm, stubbin.tasm, bopt.tasm and this file
+; LAST: the assembler keeps the last .mem and .entry, so these win over the JIT's.
+;
+; The JIT's `main` is called as a subroutine and changes every register but r0, so the builder keeps its state in
+; three data items, found again with ldd (bre); a reference names an object's start, so each is its own object:
+;   b_p, P's record, and b_k, K's: +0 n_code  +8 n_consts  +16 n_funcs  +24 n_items  +32 n_data
+;   +40 entry  +48 n_mem  +56 CODE  +64 CONST  +72 FUNCS  +80 ISIZE  +88 DATA  +96 EXPC  +104 n_exports
+;   +112 OUT (the code)  +120 its bytes  +128 ENT  +136 the pool's cursor once the items are placed  +144 DREF
+;   (their references)  RVAs: +152 code  +160 function table  +168 ENT  +176 DREF  +184 the pool's bytes
+;   +192 their count  +200 memory   offsets in .data: +208 context  +216 the allocator's block (its arena_cur)
+;   +224 steps  +232 registers  +240 the call stack's pointer  +248 the call stack  +256 the save area
+;   +264 the call depth (P's: --depth; K's 1,024)  +272 item 0's bytes in the file (its zero tail
+;   left out, the pool's top)
+;   b_g, the rest: +0 LS  +8 MB (the loader's)  +16 .rdata's size  +24 .text's RVA  +32 its size  +40 .data's
+;   RVA  +48 its size  +56 the image's size  +64 .rdata's bytes in the file  +72 .text's  +80 .text's place in the
+;   file  +88 .data's place  +96 .data's bytes in the file  +104 the file's size  +112 the record being compiled
+;   +120 to +152 the options (bopt.tasm)  +160 1 if P makes a host request  +176 .rdata's place in the file less
+;   its RVA  +240 1 if P asks the standard host to WAIT or WATCH
+; Registers: r15 b_g, r33 b_p, r34 b_k; the loader's own while it runs (r40-r63); in pe.tasm r41 the file (a
+; chunk directory) and r42 the place being written.
+.mem 1073741824
+.entry bmain
+
+.data b_g
+.zero 256
+.data b_p
+.zero 512
+.data b_k
+.zero 512
+.data f_bnot
+.ascii "word %u: %s is not in executables yet"
+.data f_bent
+.ascii "the entry, word %u, has no compiled code"
+.data f_bbig
+.ascii "the executable would take %u bytes of address space"
+.data f_bfull
+.ascii "the compiled code passes 268,402,688 bytes"
+.data f_bwords
+.ascii "the image has %u code words; an executable holds at most 698,964"
+.data f_bout
+.ascii "cannot write the executable"
+.data s_bexe
+.ascii "trine exe: "
+
+bmain:  call bre
+        li   r1, 128
+        alloc.arena r40, r1             ; LS
+        st.64 r15, r40, 0
+        li   r1, 1024
+        alloc.arena r43, r1             ; MB
+        st.64 r15, r43, 8
+        li   r44, 0
+        call bopt
+        ldc  r1, 268402688              ; standard input, as lmain.tasm reads it
+        call ch_lazy
+        mov  r41, r0
+        li   r42, 0
+        li   r1, 32768
+        alloc.arena r8, r1
+br_lp:  li   r1, 0
+        mov  r2, r8
+        li   r3, 32768
+        host 1
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, br_bad
+        jz   r0, br_end
+        mov  r9, r0
+        li   r10, 0
+br_cp:  jz   r9, br_lp
+        mov  r1, r41
+        mov  r2, r42
+        call ch_at
+        mov  r11, r9
+        lt   r17, r2, r11
+        jz   r17, br_k
+        mov  r11, r2
+br_k:   mov  r20, r0
+        mov  r21, r1
+        mov  r22, r8
+        mov  r23, r10
+        copy r20, r22, r11
+        add  r42, r42, r11
+        add  r10, r10, r11
+        sub  r9, r9, r11
+        jmp  br_cp
+br_bad: trap 3
+br_end: mov  r1, r41                    ; --- P, loaded as an engine with floats loads it ---
+        mov  r2, r42
+        li   r3, 1
+        call load_image
+        jnz  r0, b_fail
+        mov  r14, r33
+        call brec
+        call bentry
+        li   r8, 0                      ; no vop; host requests noted, and 10-11 under the standard host
+bs_lp:  ld.64 r9, r33, 0
+        lt   r17, r8, r9
+        jz   r17, bk
+        ld.64 r1, r33, 56
+        mov  r2, r8
+        call ch_get32
+        li   r16, 255
+        and  r10, r0, r16
+        li   r16, 82                    ; vop
+        eq   r17, r10, r16
+        jz   r17, bs_h
+        ldd  r1, f_bnot
+        mov  r2, r8
+        mov  r3, r10
+        call fmt
+        jmp  b_fail
+bs_h:   li   r16, 7                     ; host K, K in bits 14-31
+        ne   r17, r10, r16
+        jnz  r17, bs_n
+        li   r16, 1
+        st.64 r15, r16, 160
+        li   r16, 14
+        shr  r11, r0, r16
+        ld.64 r17, r15, 120
+        li   r16, 2
+        and  r17, r17, r16
+        jz   r17, bs_n
+        li   r16, 10                    ; WAIT, WATCH: K with kwait.tasm
+        lt   r17, r11, r16
+        jnz  r17, bs_n
+        li   r16, 11
+        le   r17, r11, r16
+        jz   r17, bs_n
+        li   r16, 1
+        st.64 r15, r16, 240
+bs_n:   addi r8, r8, 1
+        jmp  bs_lp
+bk:     ldd  r8, khf_img                ; --- K, from its image inside the builder: with files if a directory
+        ld.64 r16, r15, 216             ; is granted (trine run checks grants before running), with
+        jnz  r16, bk_0                  ; WAIT if P waits or watches, the host form if P asks, else
+        ldd  r8, khw_img                ; the dump form ---
+        ld.64 r16, r15, 240
+        jnz  r16, bk_0
+        ldd  r8, k_img
+        ld.64 r16, r15, 160
+        jz   r16, bk_0
+        ldd  r8, kh_img
+bk_0:
+        rlen r9, r8
+        mov  r1, r9
+        call ch_new
+        mov  r10, r0
+        li   r11, 0
+bk_l:   lt   r17, r11, r9
+        jz   r17, bk_ld
+        ldx.8 r3, r8, r11
+        li   r16, 255
+        and  r3, r3, r16
+        mov  r1, r10
+        mov  r2, r11
+        call ch_put8
+        addi r11, r11, 1
+        jmp  bk_l
+bk_ld:  mov  r1, r10
+        mov  r2, r9
+        li   r3, 1
+        call load_image
+        jz   r0, bk_ok
+        trap 4                          ; K's own image refused: the builder is broken
+bk_ok:  mov  r14, r34
+        call brec
+        call bcfg
+        mov  r14, r33                   ; --- where each part of the running program lives in .data ---
+        li   r1, 0
+        li   r2, 16704
+        li   r3, 33136
+        call bdat
+        li   r16, 34192
+        st.64 r33, r16, 240
+        ld.64 r16, r34, 48              ; P's call stack and save area: after K's memory, sized by --depth
+        ldc  r17, 311311
+        add  r16, r16, r17
+        li   r17, -16
+        and  r16, r16, r17
+        st.64 r33, r16, 248
+        ld.64 r18, r15, 184
+        st.64 r33, r18, 264
+        add  r19, r18, r18
+        add  r19, r19, r19
+        add  r16, r16, r19
+        addi r16, r16, 15
+        and  r16, r16, r17
+        st.64 r33, r16, 256
+        mov  r14, r34
+        li   r1, 128
+        li   r2, 272
+        li   r3, 33664
+        call bdat
+        li   r16, 34196
+        st.64 r14, r16, 240
+        li   r16, 38304
+        st.64 r14, r16, 248
+        ldc  r16, 175536
+        st.64 r14, r16, 256
+        li   r16, 1024
+        st.64 r14, r16, 264
+        ldd  r9, pe_imp                 ; --- .rdata: the imports, then each program's tables and pool ---
+        rlen r9, r9
+        mov  r14, r33
+        call brd
+        mov  r14, r34
+        call brd
+        st.64 r15, r9, 16
+        li   r16, 8191                  ; .text's RVA: after .rdata (at 4096), a page on
+        add  r8, r9, r16
+        li   r16, -4096
+        and  r8, r8, r16
+        st.64 r15, r8, 24
+        addi r8, r8, 1024               ; P's code after the stub
+        st.64 r33, r8, 152
+        mov  r14, r33                   ; --- both compiled by the JIT in Trine ---
+        ld.64 r20, r33, 160
+        ldc  r16, 0x140000000
+        add  r20, r20, r16              ; the function table's address in the running program
+        call bjit
+        call bre
+        mov  r14, r34
+        li   r20, 0                     ; K calls no function by number
+        call bjit
+        call bre
+        call bpe
+        halt
+
+; b_fail: the message in MB (ML bytes) to standard error, after "trine exe: ", and trap user 2.
+b_fail: li   r1, 10
+        call m_c
+        li   r1, 2
+        ldd  r2, s_bexe
+        rlen r3, r2
+        host 2
+        li   r1, 2
+        mov  r2, r43
+        mov  r3, r44
+        host 2
+        trap 2
+; b_failr: the same after the JIT has run: LS and MB found again, the message empty. r1-r4 fmt's format and values.
+b_failr:
+        call bre
+        ld.64 r40, r15, 0
+        ld.64 r43, r15, 8
+        li   r44, 0
+        call fmt
+        jmp  b_fail
+
+; bre: r15 b_g, r33 b_p, r34 b_k, found again (the JIT changes every register).
+bre:    ldd  r15, b_g
+        ldd  r33, b_p
+        ldd  r34, b_k
+        ret
+
+; brec: r14 a record: the loader's results kept in it.
+brec:   st.64 r14, r46, 0
+        st.64 r14, r47, 8
+        st.64 r14, r52, 16
+        st.64 r14, r51, 24
+        st.64 r14, r48, 32
+        st.64 r14, r49, 40
+        st.64 r14, r50, 48
+        st.64 r14, r55, 56
+        st.64 r14, r56, 64
+        st.64 r14, r57, 72
+        st.64 r14, r58, 80
+        st.64 r14, r59, 88
+        jnz  r60, brc_1
+        li   r1, 4                      ; no EXPORTS: an empty list all the same, as jitport gives
+        call ch_new
+        mov  r60, r0
+brc_1:  st.64 r14, r60, 96
+        st.64 r14, r63, 104
+        ret
+
+; bentry: --entry NAME looked up among P's exports, the loader's still (r60 EXPC, r61 EXOFF, r62
+; NAMES, r63 their count), as trine run looks it up; found, P starts there; not, refused in trine run's words.
+bentry: ld.64 r11, r15, 200
+        jz   r11, ben_r
+        ld.64 r12, r15, 192             ; the name
+        li   r8, 0
+ben_l:  lt   r17, r8, r63
+        jz   r17, ben_no
+        mov  r1, r61
+        mov  r2, r8
+        call ch_get32
+        mov  r9, r0                     ; its name's offset in NAMES
+        li   r10, 0
+ben_c:  mov  r1, r62
+        add  r2, r9, r10
+        call ch_get8
+        eq   r17, r10, r11
+        jnz  r17, ben_e
+        ldx.8 r19, r12, r10
+        li   r17, 255
+        and  r19, r19, r17
+        ne   r17, r0, r19
+        jnz  r17, ben_n
+        addi r10, r10, 1
+        jmp  ben_c
+ben_e:  jnz  r0, ben_n                  ; NAME is only the start of this one
+        mov  r1, r60
+        mov  r2, r8
+        call ch_get32
+        st.64 r33, r0, 40
+ben_r:  ret
+ben_n:  addi r8, r8, 1
+        jmp  ben_l
+ben_no: ldd  r1, f_bnoex
+        call bo_s
+        mov  r8, r12
+        call bo_t
+        li   r1, 39
+        call m_c
+        jmp  b_fail
+
+; bcfg: K's k_cfg, its first item (DATA holds the items' bytes in order), from the
+; options and P's memory (kdump.tasm says its words).
+bcfg:   li   r8, 0                      ; k_cfg: K's first item, DATA's start
+        ld.64 r9, r34, 88
+        ld.64 r3, r15, 120
+        call bc_put
+        ld.64 r3, r15, 128
+        call bc_put
+        ld.64 r3, r15, 136
+        call bc_put
+        ld.64 r3, r33, 48
+        addi r3, r3, -8
+        call bc_put
+        ld.64 r10, r15, 144
+        mov  r3, r10
+        call bc_put
+        ld.64 r11, r15, 152
+        li   r12, 0
+bc_l:   lt   r17, r12, r10
+        jz   r17, bc_e
+        li   r16, 3
+        shl  r17, r12, r16
+        ldx.64 r3, r11, r17
+        call bc_put
+        addi r12, r12, 1
+        jmp  bc_l
+bc_e:   li   r8, 128                    ; +1024 the directories granted, +1032 each (kdump.tasm)
+        ld.64 r3, r15, 216
+        call bc_put
+        ld.64 r11, r15, 208
+        ld.64 r12, r15, 224
+        li   r13, 0
+bc_d:   lt   r17, r13, r12
+        jz   r17, bc_r
+        mov  r1, r9
+        addi r2, r13, 1032
+        ldx.8 r3, r11, r13
+        li   r16, 255
+        and  r3, r3, r16
+        call ch_put8
+        addi r13, r13, 1
+        jmp  bc_d
+bc_r:   ret
+bc_put: mov  r1, r9
+        mov  r2, r8
+        addi r8, r8, 1
+        jmp  ch_put64
+
+; bdat: r14 a record, r1 its context's offset in .data, r2 its allocator block's (arena_cur), r3 its steps' (the
+; registers follow them).
+bdat:   st.64 r14, r1, 208
+        st.64 r14, r2, 216
+        st.64 r14, r3, 224
+        addi r3, r3, 8
+        st.64 r14, r3, 232
+        ret
+
+; brd: r14 a record, r9 .rdata's bytes so far: its function table, entry table, data references and pool placed
+; (RVAs), the items placed as trine_alloc_static places them (each a pool object from the top, its references in
+; DREF), and r9 moved on, 16-aligned.
+brd:    li   r10, 4096
+        add  r16, r9, r10
+        st.64 r14, r16, 160
+        ld.64 r17, r14, 16
+        li   r16, 2
+        shl  r17, r17, r16
+        add  r9, r9, r17
+        call brd_a
+        add  r16, r9, r10
+        st.64 r14, r16, 168
+        ld.64 r17, r14, 0
+        addi r17, r17, 1
+        li   r16, 2
+        shl  r17, r17, r16
+        add  r9, r9, r17
+        call brd_a
+        add  r16, r9, r10
+        st.64 r14, r16, 176
+        ld.64 r17, r14, 24
+        li   r16, 3
+        shl  r17, r17, r16
+        add  r9, r9, r17
+        call brd_a
+        ld.64 r1, r14, 24
+        li   r16, 3
+        shl  r1, r1, r16
+        call ch_new
+        st.64 r14, r0, 144
+        ld.64 r11, r14, 48              ; the pool's cursor, from the top
+        li   r12, 0
+bd_l:   ld.64 r17, r14, 24
+        lt   r18, r12, r17
+        jz   r18, bd_e
+        ld.64 r1, r14, 80
+        mov  r2, r12
+        call ch_get32
+        mov  r13, r0                    ; the size
+        addi r17, r13, 15
+        li   r16, -16
+        and  r17, r17, r16
+        addi r17, r17, 8
+        sub  r11, r11, r17
+        addi r3, r11, 8                 ; its reference: the payload, the size, generation 1
+        li   r16, 32
+        shl  r17, r13, r16
+        or   r3, r3, r17
+        li   r16, 1
+        li   r17, 48
+        shl  r16, r16, r17
+        or   r3, r3, r16
+        ld.64 r1, r14, 144
+        mov  r2, r12
+        call ch_put64
+        addi r12, r12, 1
+        jmp  bd_l
+bd_e:   st.64 r14, r11, 136
+        li   r21, 0                     ; the pool's top is item 0's bytes, then up to 15 of padding;
+        ld.64 r17, r14, 24              ; their zero tail is left out of the file (the memory is zero already)
+        jz   r17, bd_t
+        ld.64 r1, r14, 80
+        li   r2, 0
+        call ch_get32
+        mov  r19, r0
+        mov  r20, r0
+bd_z:   jz   r20, bd_y
+        ld.64 r1, r14, 88
+        addi r2, r20, -1
+        call ch_get8
+        jnz  r0, bd_y
+        addi r20, r20, -1
+        jmp  bd_z
+bd_y:   st.64 r14, r20, 272
+        addi r21, r19, 15
+        li   r16, -16
+        and  r21, r21, r16
+        sub  r21, r21, r20
+bd_t:   ld.64 r17, r14, 48
+        sub  r17, r17, r11
+        sub  r17, r17, r21
+        st.64 r14, r17, 192
+        add  r16, r9, r10
+        st.64 r14, r16, 184
+        add  r9, r9, r17
+brd_a:  addi r9, r9, 15
+        li   r16, -16
+        and  r9, r9, r16
+        ret
+
+; bjit: r14 a record, r20 the function table's address: its program compiled by the JIT in Trine (Win64, floats,
+; AVX2, FMA), the code in OUT and the entry table in ENT. Every register but r0 is lost in the JIT.
+bjit:   ld.64 r2, r14, 0                ; the JIT's list of pending checks is 384 bytes a word in one
+        ldc  r16, 698964                ; directory (src/jit/main.tasm, TC: 24 entries of 16 bytes; lib/chunk.tasm
+        leu  r17, r2, r16               ; holds 268,402,688 bytes): past that it would trap alloc, so the builder
+                                        ; says it here.
+        jnz  r17, bjw_n
+        ldd  r1, f_bwords
+        jmp  b_failr
+bjw_n:  li   r1, 128
+        alloc.arena r8, r1              ; IN, as src/jit/main.tasm reads it
+        ld.64 r16, r14, 0
+        st.64 r8, r16, 0
+        ld.64 r16, r14, 40
+        st.64 r8, r16, 8
+        ld.64 r16, r14, 16
+        st.64 r8, r16, 16
+        ld.64 r16, r14, 104
+        st.64 r8, r16, 24
+        ld.64 r16, r15, 120             ; Win64's convention but for Linux (System V), AVX2, FMA, floats
+        li   r17, 3
+        shr  r16, r16, r17
+        li   r17, 1
+        and  r16, r16, r17
+        li   r17, 15
+        sub  r16, r17, r16
+        st.64 r8, r16, 32
+        ld.64 r9, r14, 0                ; the output's first room: 1 KiB a word and 64 KiB, and no more than a
+        li   r16, 10                    ; directory holds (lib/chunk.tasm); b_grow makes it longer when it fills
+        shl  r9, r9, r16
+        ldc  r16, 65536
+        add  r9, r9, r16
+        ldc  r16, 268402688
+        leu  r17, r9, r16
+        jnz  r17, bjw_r
+        mov  r9, r16
+bjw_r:  st.64 r8, r9, 40
+        li   r16, @b_grow               ; ctl:NOGROW the JIT's word for a full output (src/jit/mem.tasm, e8_full)
+        addi r16, r16, 1
+        st.64 r8, r16, 104
+        ld.64 r16, r14, 56
+        st.64 r8, r16, 48
+        ld.64 r16, r14, 64
+        st.64 r8, r16, 56
+        ld.64 r16, r14, 72
+        st.64 r8, r16, 64
+        ld.64 r16, r14, 96
+        st.64 r8, r16, 72
+        mov  r1, r9
+        call ch_new
+        st.64 r8, r0, 80
+        st.64 r14, r0, 112
+        ld.64 r1, r14, 0
+        addi r1, r1, 1
+        li   r16, 2
+        shl  r1, r1, r16
+        call ch_new
+        st.64 r8, r0, 88
+        st.64 r14, r0, 128
+        st.64 r8, r20, 96
+        st.64 r15, r14, 112            ; the record, for after
+        mov  r1, r8
+        call main
+        call bre
+        ld.64 r14, r15, 112
+        st.64 r14, r0, 120
+        ld.64 r1, r14, 128              ; its entry must be compiled: nothing interprets here
+        ld.64 r2, r14, 40
+        call ch_get32
+        jnz  r0, bj_ok
+        ldd  r1, f_bent
+        ld.64 r2, r14, 40
+        jmp  b_failr
+bj_ok:  ret
+
+; b_grow: the JIT's output is full (src/jit/mem.tasm, e8_full, which calls this by its number; IN in r40). OUT's
+; directory is made half again as long, 32 chunks more at least and 8,191 in all at most (lib/chunk.tasm's limit);
+; its chunks are kept and the new ones made; IN and the record being compiled are told. Only r16 and r17 change, as
+; e8's callers expect of e8. With 8,191 chunks already, the builder says so and ends.
+.func b_grow
+b_grow: save r8, r13
+        ld.64 r8, r40, 80               ; OUT
+        rlen r9, r8                     ; 8 bytes a chunk
+        ldc  r12, 65528                 ; ctl:OUTMAX 8,191 chunks
+        lt   r16, r9, r12
+        jnz  r16, bgw_1
+        ldd  r1, f_bfull
+        jmp  b_failr
+bgw_1:  li   r16, 1
+        shr  r10, r9, r16
+        li   r16, -8
+        and  r10, r10, r16
+        li   r16, 256
+        lt   r17, r10, r16
+        jz   r17, bgw_2
+        mov  r10, r16
+bgw_2:  add  r10, r9, r10               ; r10 the new directory's bytes
+        lt   r16, r12, r10
+        jz   r16, bgw_3
+        mov  r10, r12
+bgw_3:  alloc.arena r11, r10
+        li   r13, 0
+bgw_c:  lt   r16, r13, r9               ; the chunks it has
+        jz   r16, bgw_n
+        ldx.64 r17, r8, r13
+        stx.64 r11, r17, r13
+        addi r13, r13, 8
+        jmp  bgw_c
+bgw_n:  lt   r16, r13, r10              ; the new ones
+        jz   r16, bgw_d
+        li   r16, 32768
+        alloc.arena r17, r16
+        stx.64 r11, r17, r13
+        addi r13, r13, 8
+        jmp  bgw_n
+bgw_d:  st.64 r40, r11, 80
+        li   r16, 12                    ; 8 bytes a chunk, 32,768 bytes each
+        shl  r16, r10, r16
+        st.64 r40, r16, 40
+        ldd  r16, b_g
+        ld.64 r16, r16, 112             ; the record being compiled
+        st.64 r16, r11, 112
+        ret

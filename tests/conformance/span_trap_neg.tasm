@@ -1,0 +1,11 @@
+; n = -1 is 2^64 - 1 elements: past any object, so it traps span (9) at one step, as 8,192 does. A
+; budget computed from it must not wrap to a small number and let it through.
+.mem 4096
+        jmp  go
+go:     li   r1, 64
+        alloc.arena r10, r1
+        li   r11, 0
+        li   r12, -1
+        li   r20, 77
+        vmax.i64 r20, r10, r12          ; pc 6
+        halt

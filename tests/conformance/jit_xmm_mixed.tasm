@@ -1,0 +1,47 @@
+;;needs float
+; a register with an XMM home written by integer and float instructions in turns. r1 is loaded from
+; memory (ldx.64, an integer write), added to and squared (float), its sign flipped with xor (an integer write: the
+; home must follow), added to again, copied to r10 (mov from a home to a register without one), divided, narrowed to
+; binary32 into r12 and copied back (mov into a home), widened again, stored (stx.64, an integer read) and summed as
+; bits into r22. Each pass's value is ((x + 1.5)^2 negated + 1.5) / 1.5, through binary32, x = 0.25, 0.5, ... 2.
+;
+;   memory  the eight results replace the inputs; r22 their bits summed as integers (wrapping)
+.mem 4096
+.entry main
+.data d0
+    .i64 0x3FD0000000000000
+    .i64 0x3FE0000000000000
+    .i64 0x3FE8000000000000
+    .i64 0x3FF0000000000000
+    .i64 0x3FF4000000000000
+    .i64 0x3FF8000000000000
+    .i64 0x3FFC000000000000
+    .i64 0x4000000000000000
+main:
+    ldd r40, d0
+    ldc r2, 0x3FF8000000000000
+    ldc r3, 0x8000000000000000
+    li r7, 3
+    li r20, 0
+    li r21, 8
+    li r22, 0
+loop:
+    shl r28, r20, r7
+    ldx.64 r1, r40, r28
+    fadd r1, r1, r2
+    fmul r1, r1, r1
+    xor r1, r1, r3
+    fadd r1, r1, r2
+    mov r10, r1
+    fdiv r1, r10, r2
+    f2s r12, r1
+    mov r1, r12
+    s2f r1, r1
+    fadd r1, r1, r1
+    fmul r1, r1, r2
+    stx.64 r40, r1, r28
+    add r22, r22, r1
+    addi r20, r20, 1
+    lt r24, r20, r21
+    jnz r24, loop
+    halt

@@ -1,0 +1,24 @@
+; Exercises the hoisted path for BOTH ld.64 and st.64.
+;
+; r2 is written by alloc.arena, which is NOT native-able and therefore ENDS a
+; region — so inside the loop region r2 is never written and is cacheable.
+; That precondition is the whole hoist, stated as a program.
+;
+; Nothing is read before it is written: the arena's initial bytes are not part
+; of the ISA's promises, so both slots are stored to first.
+.mem 4096
+    li  r1, 64
+    alloc.arena r2, r1      ; 64-byte object
+    li  r6, 4               ; iteration counter, also the value stored at +8
+    li  r7, 0               ; running sum
+    li  r8, 10              ; value stored at +0
+loop:
+    st.64 r2, r8, 0         ; hoisted store
+    st.64 r2, r6, 8         ; hoisted store, a different offset
+    ld.64 r3, r2, 0         ; hoisted load, reads back this pass's r8
+    ld.64 r4, r2, 8         ; hoisted load, reads back this pass's r6
+    add r7, r7, r3          ; 10 + 11 + 12 + 13 = 46
+    addi r8, r8, 1
+    addi r6, r6, -1
+    jnz r6, loop
+    halt

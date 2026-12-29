@@ -1,0 +1,22 @@
+; recursion with `save` and no hand spills: fib(10) = 55.
+; 89 leaves x 5 + 88 internal x 12 + 4 = 1,505 steps. After the top call
+; returns, r1 is 10 again: the callee put back what it saved.
+.mem 4096
+        li   r1, 10
+        call fib
+        mov  r10, r0
+        halt
+fib:    li   r6, 2                 ; scratch: r6+ are not saved by anyone
+        lt   r7, r1, r6
+        jz   r7, rec
+        mov  r0, r1              ; leaf: fib(n) = n
+        ret
+rec:    save r1, r5              ; BEFORE clobbering r1..r5: the caller's come back at ret
+        mov  r5, r1              ; n
+        addi r1, r5, -1
+        call fib                 ; r0 = fib(n-1); r1..r5 are ours again
+        mov  r4, r0              ; fib(n-1)
+        addi r1, r5, -2
+        call fib                 ; r0 = fib(n-2); r4 survived
+        add  r0, r0, r4
+        ret

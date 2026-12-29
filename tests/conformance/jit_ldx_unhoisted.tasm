@@ -1,0 +1,19 @@
+; r9 is rewritten every iteration, so it can never be cached and both memory
+; ops take the slow template. Without this program the hoisted path would be
+; the only one the suite ever executes.
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 0
+    li r5, 77
+    li r4, 3
+loop:
+    mov r9, r2              ; WRITTEN in the region -> not cacheable
+    stx.64 r9, r5, r3
+    ldx.64 r6, r9, r3
+    add r7, r7, r6          ; 77 + 78 + 79 = 234
+    addi r5, r5, 1
+    addi r3, r3, 8
+    addi r4, r4, -1
+    jnz r4, loop
+    halt

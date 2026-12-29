@@ -1,0 +1,8 @@
+trap 0 none
+pc 16
+steps 17
+r2 1
+r3 -1
+r10 -3
+r11 -2
+r12 -3

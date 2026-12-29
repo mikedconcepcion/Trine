@@ -1,0 +1,11 @@
+; a span reduction through a freed (stale) pool reference traps gen (10), even with n = 0.
+.mem 4096
+        jmp  go
+go:     li   r1, 16
+        alloc.pool r10, r1
+        free r10                        ; r10 is stale now
+        li   r11, 0
+        li   r12, 0
+        li   r20, 77
+        vmin.i64 r20, r10, r12          ; pc 7
+        halt

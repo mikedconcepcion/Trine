@@ -1,0 +1,35 @@
+; data items: a string with ';' and ':' inside it and escapes,
+; every width, both spellings of a byte, and .zero.
+.data greet
+        .ascii "hi; a:b\x41\n"     ; h i ; ' ' a : b A \n = 9 bytes
+.data nums
+        .byte 255, -1, 7           ; FF FF 07
+        .i16 -2                    ; FE FF
+        .i32 305419896             ; 78 56 34 12
+        .i64 -9223372036854775808  ; 00 x7, 80
+        .zero 3                    ; 20 bytes in all
+        ldd  r1, greet
+        rlen r2, r1                ; 9
+        li   r3, 2
+        ldx.8 r4, r1, r3           ; ';' = 59
+        li   r3, 8
+        ldx.8 r5, r1, r3           ; '\n' = 10
+        li   r3, 7
+        ldx.8 r6, r1, r3           ; 'A' = 65
+        ldd  r10, nums
+        rlen r11, r10              ; 20
+        li   r3, 0
+        ldx.8 r12, r10, r3         ; FF -> -1
+        li   r3, 2
+        ldx.8 r13, r10, r3         ; 7
+        li   r3, 3
+        ldx.16 r14, r10, r3        ; -2
+        li   r3, 5
+        ldx.32 r15, r10, r3        ; 305419896
+        li   r3, 9
+        ldx.64 r16, r10, r3        ; INT64_MIN
+        li   r3, 19
+        ldx.8 r17, r10, r3         ; 0, the last .zero byte
+        li   r1, 0
+        li   r10, 0
+        halt

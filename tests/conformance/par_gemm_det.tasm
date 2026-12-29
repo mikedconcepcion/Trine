@@ -1,0 +1,67 @@
+;;workers 1,2,4,12
+; A 64x64x64 int8 GEMM: 262,144 MACs, comfortably past the calibrated
+; threshold, so Dispatch threads it. The program says nothing about workers —
+; it declares kind and quantity, and Dispatch chooses.
+;
+; The runner executes this at 1, 2, 4 and 12 workers and requires the outputs
+; to be IDENTICAL. They are, by construction rather than by luck: the row
+; partition is disjoint-write and i32 accumulation is order-free, so there is
+; no schedule the result can depend on.
+;
+; The checksum is a rolling hash (multiply by 31 each step), so it is
+; order-sensitive: a partition that overlapped or dropped a row would change
+; it, not merely reorder it.
+.mem 262144
+.entry main
+main:
+    li r1, 4096
+    alloc.arena r2, r1          ; A  64x64 i8
+    alloc.arena r3, r1          ; B  64x64 i8
+    li r1, 16384
+    alloc.arena r4, r1          ; C  64x64 i32
+    li r1, 64
+    alloc.arena r5, r1          ; descriptor
+
+    ; deterministic fill of A and B
+    li  r10, 0
+    li  r11, 512
+    ldc r12, 6364136223846793005
+    li  r13, 1
+fill:
+    mul r13, r13, r12
+    stx.64 r2, r13, r10
+    stx.64 r3, r13, r10
+    addi r10, r10, 8
+    addi r11, r11, -1
+    jnz r11, fill
+
+    ; descriptor: MAC / I32, quantity = 64*64*64
+    li r6, 2
+    st.16 r5, r6, 0
+    li r6, 1
+    st.16 r5, r6, 2
+    ldc r6, 262144
+    st.32 r5, r6, 4
+    st.64 r5, r4, 8
+    st.64 r5, r2, 16
+    st.64 r5, r3, 24
+    li r6, 64
+    st.64 r5, r6, 32
+    st.64 r5, r6, 40
+    st.64 r5, r6, 48
+
+    vop r5
+
+    ; order-sensitive rolling checksum over C
+    li r20, 0
+    li r21, 0
+    li r22, 2048
+    li r24, 31
+csum:
+    ldx.64 r23, r4, r21
+    xor r20, r20, r23
+    mul r20, r20, r24
+    addi r21, r21, 8
+    addi r22, r22, -1
+    jnz r22, csum
+    halt

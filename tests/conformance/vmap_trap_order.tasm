@@ -1,0 +1,17 @@
+; the source is checked before the destination: a stale source traps gen (10) while the
+; destination is one byte short as well (span, had it been checked first).
+.mem 4096
+        jmp  go
+go:     li   r9, 64
+        alloc.pool r3, r9
+        free r3                         ; r3 is stale now
+        li   r4, 0
+        ldd  r1, d
+        li   r2, 1
+        li   r5, 3
+        li   r6, 0
+        li   r7, 5
+        vmap.i64 r1, r3, r5             ; pc 10
+        halt
+.data d
+        .i64 7, 7, 7

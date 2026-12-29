@@ -1,0 +1,17 @@
+; vsel.i32: a destination 4 bytes into the source's last element traps verb-alias (16).
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r5, 4
+        li   r6, -1
+        li   r7, 1
+        ldd  r1, s
+        li   r2, 12
+        vsel.i32 r1, r3, r5
+        halt
+.data s
+        .zero 32
+.data d
+        .zero 32

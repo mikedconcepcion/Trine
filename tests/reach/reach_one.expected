@@ -1,0 +1,2 @@
+; 1 host instruction naming 1 request number
+host 2 write sites 1 needs stdout|stderr|dir:PATH:rw

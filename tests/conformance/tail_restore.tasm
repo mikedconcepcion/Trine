@@ -1,0 +1,21 @@
+; tail ends the frame as ret does: f's saved r8, r9 come back
+; BEFORE g runs, the argument in r1 (not saved) passes through, g may save
+; again in the same frame, and g's ret returns straight to main. The top-
+; level save allocates the save area first, so under --jit f's save and its
+; tail run NATIVE (a run's first save is executed by the interpreter).
+        save r20, r20
+        li   r8, 80
+        li   r9, 90
+        li   r1, 5
+        call f
+        halt
+f:      save r8, r9              ; callee-saved
+        li   r8, 1
+        li   r9, 2
+        addi r1, r1, 1           ; argument for g: 6
+        tail g                   ; r8 = 80, r9 = 90 again; jump
+g:      save r8, r8              ; legal: tail cleared the frame's record
+        li   r8, 1000
+        add  r0, r8, r9          ; 1000 + 90
+        add  r0, r0, r1          ; + 6 = 1096
+        ret                      ; r8 = 80; back to main

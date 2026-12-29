@@ -1,0 +1,6 @@
+; 8-byte read at offset 9 of a 16-byte object: 9+8 > 16
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1
+    ld.64 r3, r2, 9
+    halt

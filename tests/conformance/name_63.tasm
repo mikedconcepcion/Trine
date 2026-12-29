@@ -1,0 +1,27 @@
+; a name may be 63 bytes, the most: the entry, an export, a function-table
+; entry, a data item and a label, each of them used. One byte more is an error (tests/asmfail/long_*).
+.mem 65536
+.entry the_entry_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+.export an_export_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+.func a_function_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+.data a_data_item_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+.byte 7
+        li   r9, 1                 ; not run: the entry is further down
+        halt
+the_entry_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:
+        ldd  r1, a_data_item_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        ld.8 r2, r1, 0             ; 7
+        li   r3, @a_function_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        callx r3                   ; r4 = 11
+        jmp  a_label_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        li   r9, 2                 ; not run
+a_label_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:
+        li   r5, 13
+        li   r1, 0                 ; the reference, cleared for the dump
+        halt
+a_function_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:
+        li   r4, 11
+        ret
+an_export_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:
+        li   r6, 17                ; exported, not called here
+        ret

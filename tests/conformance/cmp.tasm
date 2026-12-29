@@ -1,0 +1,9 @@
+    li r1, 5
+    li r2, 9
+    eq r3, r1, r2
+    ne r4, r1, r2
+    lt r5, r1, r2
+    le r6, r1, r2
+    gt r7, r1, r2
+    ge r8, r1, r2
+    halt

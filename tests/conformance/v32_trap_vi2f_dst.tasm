@@ -1,0 +1,18 @@
+;;needs float
+; vi2f.i32: 4 elements need 32 bytes of destination, not 16: 24 trap span (9).
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r5, 4
+        li   r6, -1
+        li   r7, 1
+        ldd  r1, d
+        li   r2, 0
+        vi2f.i32 r1, r3, r5
+        halt
+.data s
+        .zero 16
+.data d
+        .zero 24

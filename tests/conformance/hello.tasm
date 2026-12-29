@@ -1,0 +1,13 @@
+;;flags --grant stdout
+; The README's first program: a line on standard output, written only because
+; the run grants it. Under the standard host with no grant (--host), the same
+; request answers -1 (DENIED) and nothing is written; with no host flag at all,
+; the run stops at the request.
+.data msg
+        .ascii "hello, world\n"
+        ldd  r2, msg               ; pc 0: a reference to the 13 bytes
+        li   r1, 1                 ; pc 1: handle 1, standard output
+        li   r3, 13                ; pc 2: how many bytes
+        host 2                     ; pc 3: WRITE -> r0 = 13
+        li   r2, 0                 ; pc 4: clear r2, so every value below is hand-computed
+        halt                       ; pc 5

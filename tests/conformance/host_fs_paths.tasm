@@ -1,0 +1,112 @@
+;;flags --grant dir:tests/hostfs
+; every way out of a granted directory, refused with the same answer
+; on every platform (SPEC §11.9), then one path that is allowed.
+.data pa
+        .ascii "../README.md"
+.data pb
+        .ascii "/etc/passwd"
+.data pc
+        .ascii "sub\\inner.txt"
+.data pd
+        .ascii "C:x"
+.data pe
+        .ascii "con"
+.data pf
+        .ascii "CON.txt"
+.data pg
+        .ascii "a."
+.data ph
+        .ascii "sub/../hello.txt"
+.data pi
+        .ascii "sub//inner.txt"
+.data pj
+        .ascii "./hello.txt"
+.data pk
+        .ascii "nosuch.txt"
+.data pl
+        .ascii "sub"
+.data pr
+        .ascii "lpt1"
+.data ps
+        .ascii "x "
+.data pm
+        .ascii "sub/inner.txt"
+        li   r1, 3
+        li   r4, 0
+        ldd  r2, pa
+        li   r3, 12
+        host 7                     ; "../README.md": a parent component, -3
+        mov  r10, r0
+        ldd  r2, pb
+        li   r3, 11
+        host 7                     ; absolute, -3
+        mov  r11, r0
+        ldd  r2, pc
+        li   r3, 13
+        host 7                     ; a backslash, -3
+        mov  r12, r0
+        ldd  r2, pd
+        li   r3, 3
+        host 7                     ; a colon (a drive, or a Windows data stream), -3
+        mov  r13, r0
+        ldd  r2, pe
+        li   r3, 3
+        host 7                     ; a device name, -3
+        mov  r14, r0
+        ldd  r2, pf
+        li   r3, 7
+        host 7                     ; a device name with an extension, any case, -3
+        mov  r15, r0
+        ldd  r2, pg
+        li   r3, 2
+        host 7                     ; a trailing dot, -3
+        mov  r16, r0
+        ldd  r2, ph
+        li   r3, 16
+        host 7                     ; ".." in the middle, -3
+        mov  r17, r0
+        ldd  r2, pi
+        li   r3, 14
+        host 7                     ; an empty component, -3
+        mov  r18, r0
+        ldd  r2, pj
+        li   r3, 11
+        host 7                     ; a "." component, -3
+        mov  r19, r0
+        ldd  r2, pk
+        li   r3, 10
+        host 7                     ; no such file, NOT_FOUND -4
+        mov  r20, r0
+        ldd  r2, pl
+        li   r3, 3
+        host 7                     ; a directory is not a file, -3
+        mov  r21, r0
+        ldd  r2, pr
+        li   r3, 4
+        host 7                     ; LPT1, -3
+        mov  r22, r0
+        ldd  r2, ps
+        li   r3, 2
+        host 7                     ; a trailing space, -3
+        mov  r23, r0
+        ldd  r2, pa
+        li   r3, 0
+        host 7                     ; an empty path, -3
+        mov  r24, r0
+        li   r1, 9
+        ldd  r2, pm
+        li   r3, 13
+        host 7                     ; handle 9 is not a granted directory, -2
+        mov  r25, r0
+        li   r1, 0
+        host 7                     ; neither is standard input, -2
+        mov  r26, r0
+        li   r1, 3
+        li   r4, 2
+        host 7                     ; mode 2 does not exist, -3
+        mov  r27, r0
+        li   r4, 0
+        host 7                     ; "sub/inner.txt": allowed, handle 4
+        mov  r28, r0
+        li   r2, 0
+        halt                       ; 79 steps

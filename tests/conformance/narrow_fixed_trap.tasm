@@ -1,0 +1,17 @@
+; a fixed-offset ld.32 that leaves its object, compiled: a 16-byte object viewed through a
+; slice one byte shorter each pass; ld.32 at 10 needs 14 bytes, so the fourth pass (13) traps span.
+; Written by float_jit.gen.py.
+.mem 4096
+.entry main
+main:
+    li r1, 16
+    alloc.arena r2, r1
+    ldc r3, 0x0102030405060708
+    st.64 r2, r3, 8
+    li r4, 16
+loop:
+    slice r5, r2, r4
+    ld.32 r6, r5, 10
+    addi r4, r4, -1
+    jnz r4, loop
+    halt

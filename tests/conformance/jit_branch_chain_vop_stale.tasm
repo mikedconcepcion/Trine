@@ -1,0 +1,26 @@
+; jit_branch_chain_stale again, with `kill` in another region: `free` has been compiled since Phase
+; 80 and no longer ends one, so the jump back to `loop` stopped being a chain into a door. The `vop` after the
+; halt never runs; it ends the loop's region, so `kill` is another, the branch to it leaves a region, and the jmp
+; back chains into the loop's door with r2 stale: compiled or not, the run must trap gen at the load, at the same
+; step. (Whether the door's guard or the load's own check finds it depends on which registers own a slot.)
+.mem 4096
+        li   r1, 64
+        alloc.pool r2, r1        ; A
+        li   r3, 0               ; i
+        li   r4, 10              ; n
+        li   r5, 0               ; acc
+        li   r8, 3               ; leave at i = 3
+loop:   ld.64 r6, r2, 8          ; pc 6: traps gen after the free
+        add  r5, r5, r6
+        addi r6, r6, 1
+        st.64 r2, r6, 8
+        addi r3, r3, 1
+        eq   r7, r3, r8
+        jnz  r7, kill
+        lt   r7, r3, r4
+        jnz  r7, loop
+        halt
+        vop  r10                 ; never runs: ends the loop's region
+kill:   free r2
+        li   r9, 1
+        jmp  loop                ; 6 + 2 * 9 + 7 + 3 + 1 = 35 steps; acc = 0 + 1 + 2 = 3

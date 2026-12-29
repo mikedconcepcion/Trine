@@ -1,0 +1,281 @@
+; src/exe/kwtree.tasm: Linux's watches down a tree, host/watch.c's add_tree, joined after
+; kpend.tasm (the watch's state: kwatch.tasm's header). A directory is watched (inotify_add_watch, links not
+; followed, directories only), its entry kept among the directories watched (+0 the watch's number, +17 its path
+; below the grant), then read (getdents64 into k_fs +80), and each entry that lstat says is a directory goes on a
+; list to be watched in turn: a list where watch.c recurses, for K's call stack. The order differs from watch.c's;
+; the directories watched and the answer do not.
+
+; kwadd: the directory at the path k_fs +56 (r1 bytes; 0, the grant itself) and each below it watched -> r0 0, or
+; -1 if one could not be (the system's limit on watches, a path too long, or past the budget). Uses r0-r15,
+; r16-r29: r9 the answer, r10 the list's count, r11 the directory being watched, r12 its full path's length (k_fs
+; +24), r13 its descriptor, r14 the bytes getdents64 gave, r15 a record's place.
+kwadd:  mov  r12, r1
+        li   r9, 0
+        li   r1, 0
+        call kixmk
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwa_no
+        st.64 r32, r0, 64
+        li   r10, 0
+        addi r1, r12, 17                ; the first: the path given
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwa_f
+        mov  r3, r0
+        ld.64 r20, r63, 56
+        li   r21, 0
+kwa_c:  lt   r17, r21, r12
+        jz   r17, kwa_p
+        ldx.8 r16, r20, r21
+        addi r17, r21, 17
+        stx.8 r3, r16, r17
+        addi r21, r21, 1
+        jmp  kwa_c
+kwa_p:  call kwapush
+kwa_l:  jz   r10, kwa_d
+        addi r10, r10, -1
+        ld.64 r1, r32, 64
+        mov  r2, r10
+        call kixg
+        mov  r11, r0
+        ld.64 r20, r32, 56              ; its full path: the grant's, and '/' and its own unless it is the grant
+        rlen r21, r20
+        rlen r23, r11
+        addi r23, r23, -17
+        mov  r24, r21
+        jz   r23, kwa_t
+        add  r24, r24, r23
+        addi r24, r24, 1
+kwa_t:  li   r16, 4095                  ; longer: the system refuses it (ENAMETOOLONG)
+        lt   r17, r16, r24
+        jnz  r17, kwa_b
+        ld.64 r22, r63, 24
+        li   r12, 0
+kwa_r:  lt   r17, r12, r21
+        jz   r17, kwa_s
+        ldx.8 r16, r20, r12
+        stx.8 r22, r16, r12
+        addi r12, r12, 1
+        jmp  kwa_r
+kwa_s:  jz   r23, kwa_z
+        li   r16, 47
+        stx.8 r22, r16, r12
+        addi r12, r12, 1
+        li   r25, 0
+kwa_y:  lt   r17, r25, r23
+        jz   r17, kwa_z
+        addi r16, r25, 17
+        ldx.8 r16, r11, r16
+        stx.8 r22, r16, r12
+        addi r12, r12, 1
+        addi r25, r25, 1
+        jmp  kwa_y
+kwa_z:  li   r16, 0
+        stx.8 r22, r16, r12
+        ld.64 r1, r63, 24
+        call kad
+        mov  r3, r0
+        ld.64 r2, r32, 0
+        ldc  r4, 0x3000FCE              ; watch.c's MASK | IN_ONLYDIR | IN_DONT_FOLLOW
+        li   r1, 254                    ; SYS inotify_add_watch
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kwa_b
+        st.64 r11, r0, 0
+        mov  r1, r0
+        call kwdir
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwa_w
+        mov  r13, r0                    ; watched already (its number again): its path is this one
+        mov  r1, r2
+        call klfr
+        ld.64 r1, r32, 8
+        mov  r2, r13
+        mov  r3, r11
+        call kixs
+        jmp  kwa_o
+kwa_w:  ld.64 r1, r32, 8
+        ld.64 r2, r32, 16
+        mov  r3, r11
+        call kixpush
+        jnz  r0, kwa_b
+        ld.64 r2, r32, 16
+        addi r2, r2, 1
+        st.64 r32, r2, 16
+kwa_o:  ld.64 r1, r63, 24               ; what is in it
+        call kad
+        mov  r3, r0
+        li   r2, -100
+        ldc  r4, 0x90000                ; O_RDONLY | O_DIRECTORY | O_CLOEXEC
+        li   r5, 0
+        li   r1, 257                    ; SYS openat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kwa_l                 ; not opened: nothing below it is watched (opendir's NULL)
+        mov  r13, r0
+kwa_g:  ld.64 r1, r63, 80
+        call kad
+        mov  r3, r0
+        mov  r2, r13
+        li   r4, 32768
+        li   r1, 217                    ; SYS getdents64
+        host 7
+        li   r16, 0
+        le   r17, r0, r16
+        jnz  r17, kwa_e
+        mov  r14, r0
+        li   r15, 0
+kwa_i:  lt   r17, r15, r14
+        jz   r17, kwa_g
+        call kwachild
+        ld.64 r20, r63, 80
+        addi r16, r15, 16
+        ldx.16 r16, r20, r16
+        ldc  r17, 65535
+        and  r16, r16, r17
+        jz   r16, kwa_g
+        add  r15, r15, r16
+        jmp  kwa_i
+kwa_e:  mov  r2, r13
+        li   r1, 3                      ; SYS close
+        host 7
+        jmp  kwa_l
+kwa_b:  li   r9, -1                     ; not watched: its entry freed
+        mov  r1, r11
+        call klfr
+        jmp  kwa_l
+kwa_d:  ld.64 r1, r32, 64
+        call kixfree
+        li   r16, 0
+        st.64 r32, r16, 64
+        mov  r0, r9
+        ret
+kwa_f:  ld.64 r1, r32, 64
+        call kixfree
+        li   r16, 0
+        st.64 r32, r16, 64
+kwa_no: li   r0, -1
+        ret
+
+; kwachild: the getdents64 record at r15 (k_fs +80) in the directory r11 (its full path in k_fs +24, r12 bytes):
+; if lstat says it names a directory, its path below the grant goes on the list. Uses r0-r5, r16-r28; r9 -1 if it
+; could not be kept.
+kwachild:
+        ld.64 r20, r63, 80
+        addi r21, r15, 19               ; the name, to its 0
+        li   r22, 0
+kwk_n:  li   r16, 256
+        eq   r17, r22, r16
+        jnz  r17, kwk_k
+        add  r16, r21, r22
+        ldx.8 r17, r20, r16
+        jz   r17, kwk_k
+        addi r22, r22, 1
+        jmp  kwk_n
+kwk_k:  ldx.8 r16, r20, r21             ; "." and ".." left out
+        li   r17, 46
+        ne   r17, r16, r17
+        jnz  r17, kwk_p
+        li   r16, 1
+        eq   r17, r22, r16
+        jnz  r17, kwk_r
+        li   r16, 2
+        ne   r17, r22, r16
+        jnz  r17, kwk_p
+        addi r16, r21, 1
+        ldx.8 r16, r20, r16
+        li   r17, 46
+        eq   r17, r16, r17
+        jnz  r17, kwk_r
+kwk_p:  add  r16, r12, r22              ; its full path: the directory's, '/', the name
+        addi r16, r16, 1
+        li   r17, 4095
+        lt   r17, r17, r16
+        jnz  r17, kwk_r                 ; too long for lstat: not a directory to watch.c either
+        ld.64 r23, r63, 24
+        li   r16, 47
+        stx.8 r23, r16, r12
+        addi r24, r12, 1
+        li   r25, 0
+kwk_c:  lt   r17, r25, r22
+        jz   r17, kwk_z
+        add  r16, r21, r25
+        ldx.8 r16, r20, r16
+        stx.8 r23, r16, r24
+        addi r24, r24, 1
+        addi r25, r25, 1
+        jmp  kwk_c
+kwk_z:  li   r16, 0
+        stx.8 r23, r16, r24
+        ld.64 r1, r63, 24
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW: lstat
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kwk_r
+        ld.64 r16, r63, 72
+        ld.32 r16, r16, 24              ; st_mode
+        ldc  r17, 0xF000
+        and  r16, r16, r17
+        ldc  r17, 0x4000
+        ne   r17, r16, r17
+        jnz  r17, kwk_r
+        rlen r26, r11                   ; its path below the grant: the directory's, '/' unless it is the grant
+        addi r26, r26, -17
+        add  r27, r26, r22
+        jz   r26, kwk_a
+        addi r27, r27, 1
+kwk_a:  addi r1, r27, 17
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwk_f
+        mov  r3, r0
+        li   r24, 17
+        addi r25, r26, 17
+kwk_d:  lt   r17, r24, r25
+        jz   r17, kwk_s
+        ldx.8 r16, r11, r24
+        stx.8 r3, r16, r24
+        addi r24, r24, 1
+        jmp  kwk_d
+kwk_s:  jz   r26, kwk_m
+        li   r16, 47
+        stx.8 r3, r16, r24
+        addi r24, r24, 1
+kwk_m:  li   r25, 0
+kwk_e:  lt   r17, r25, r22
+        jz   r17, kwapush
+        add  r16, r21, r25
+        ldx.8 r16, r20, r16
+        stx.8 r3, r16, r24
+        addi r24, r24, 1
+        addi r25, r25, 1
+        jmp  kwk_e
+kwk_f:  li   r9, -1
+kwk_r:  ret
+
+; kwapush: the entry r3 on kwadd's list (r10 long); if it cannot be, r3 freed and r9 -1. Uses r0-r5, r16-r18.
+kwapush:
+        ld.64 r1, r32, 64
+        mov  r2, r10
+        call kixpush
+        jnz  r0, kwp_f
+        addi r10, r10, 1
+        ret
+kwp_f:  mov  r1, r3
+        call klfr
+        li   r9, -1
+        ret

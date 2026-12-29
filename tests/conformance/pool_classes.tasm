@@ -1,0 +1,46 @@
+; alloc.pool at sizes 1, 16, 17, 32, 33 and 65,534 (classes of 16-byte granules): each reference
+; (the pool grows down from the top), its length, its last bytes written and read back.
+.mem 262144
+        jmp  go
+go:
+        li   r1, 1
+        alloc.pool r12, r1
+        rlen r13, r12
+        li   r2, 90
+        st.8 r12, r2, 0
+        li   r1, 16
+        alloc.pool r15, r1
+        rlen r16, r15
+        li   r2, 112
+        li   r3, 8
+        stx.64 r15, r2, r3
+        ldx.64 r17, r15, r3
+        li   r1, 17
+        alloc.pool r18, r1
+        rlen r19, r18
+        li   r2, 119
+        li   r3, 9
+        stx.64 r18, r2, r3
+        ldx.64 r20, r18, r3
+        li   r1, 32
+        alloc.pool r21, r1
+        rlen r22, r21
+        li   r2, 224
+        li   r3, 24
+        stx.64 r21, r2, r3
+        ldx.64 r23, r21, r3
+        li   r1, 33
+        alloc.pool r24, r1
+        rlen r25, r24
+        li   r2, 231
+        li   r3, 25
+        stx.64 r24, r2, r3
+        ldx.64 r26, r24, r3
+        li   r1, 65534
+        alloc.pool r27, r1
+        rlen r28, r27
+        ldc  r2, 458738
+        li   r3, 65526
+        stx.64 r27, r2, r3
+        ldx.64 r29, r27, r3
+        halt

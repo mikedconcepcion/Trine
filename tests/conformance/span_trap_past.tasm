@@ -1,0 +1,11 @@
+; a span reduction 8 bytes past its span traps span (9) and writes nothing: 8 elements from offset 8 of
+; a 64-byte object end at 72. rA keeps its 77. Steps: the trapping instruction costs 1.
+.mem 4096
+        jmp  go
+go:     li   r1, 64
+        alloc.arena r10, r1             ; offset 8, length 64
+        li   r11, 8
+        li   r12, 8
+        li   r20, 77
+        vsum.i64 r20, r10, r12          ; pc 6
+        halt

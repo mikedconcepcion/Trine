@@ -1,0 +1,29 @@
+; hoisted narrow stores. stx.16 and stx.32 through a base cached at the
+; door; every value is truncated to its width (0x10000 -> 0x0000). Read back as
+; 64-bit words.
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1
+    li r3, 0
+    li r4, 4
+    li r5, 65534            ; 0xFFFE, 0xFFFF, 0x10000, 0x10001
+w16:
+    stx.16 r2, r5, r3
+    addi r5, r5, 1
+    addi r3, r3, 2
+    addi r4, r4, -1
+    jnz r4, w16
+    li r3, 8
+    li r4, 2
+    ldc r5, 4294967295      ; 0xFFFFFFFF, 0x100000000
+w32:
+    stx.32 r2, r5, r3
+    addi r5, r5, 1
+    addi r3, r3, 4
+    addi r4, r4, -1
+    jnz r4, w32
+    li r3, 0
+    ldx.64 r6, r2, r3       ; FE FF FF FF 00 00 01 00
+    li r3, 8
+    ldx.64 r7, r2, r3       ; FF FF FF FF 00 00 00 00
+    halt

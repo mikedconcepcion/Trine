@@ -1,0 +1,286 @@
+; src/exe/ktext.tasm: a listing's order and text: the entries klist.tasm collects,
+; merged bottom up by name (strcmp's order), rendered as listing.c's "%c %llu %lld %s\n" lines into chunks, and READ
+; from them. Joined after klist.tasm (its memory, budget and index helpers: klist.tasm's header).
+
+; kncmp: r1 and r2 entries -> r0 below 0, 0 or above 0 as the first's name sorts before, with or after the
+; second's, bytewise (strcmp). Uses r17, r20-r25.
+kncmp:  rlen r20, r1
+        rlen r21, r2
+        mov  r22, r20
+        lt   r17, r21, r20
+        jz   r17, kc_m
+        mov  r22, r21
+kc_m:   li   r23, 17
+        li   r25, 255
+kc_l:   lt   r17, r23, r22
+        jz   r17, kc_e
+        ldx.8 r24, r1, r23
+        and  r24, r24, r25
+        ldx.8 r0, r2, r23
+        and  r0, r0, r25
+        sub  r0, r24, r0
+        jnz  r0, kc_r
+        addi r23, r23, 1
+        jmp  kc_l
+kc_e:   sub  r0, r20, r21
+kc_r:   ret
+
+; klsort: the r9 entries of the index r10, merged bottom up -> r0 0 with r10 the sorted index and r11 the other,
+; or -1 (past the budget; r11 0).
+klsort: mov  r1, r9
+        call kixmk
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, ksr_x
+        mov  r11, r0
+        li   r12, 1                     ; the runs' width
+ksr_w:  lt   r17, r12, r9
+        jz   r17, ksr_d
+        li   r13, 0                     ; a pair of runs' start
+ksr_i:  lt   r17, r13, r9
+        jz   r17, ksr_s
+        add  r14, r13, r12              ; the middle and the end, at most r9
+        lt   r17, r9, r14
+        jz   r17, ksr_1
+        mov  r14, r9
+ksr_1:  add  r32, r14, r12
+        lt   r17, r9, r32
+        jz   r17, ksr_2
+        mov  r32, r9
+ksr_2:  mov  r34, r13                   ; the left run's next, the right's, and the output's
+        mov  r35, r14
+        mov  r36, r13
+ksr_m:  lt   r17, r36, r32
+        jz   r17, ksr_n
+        lt   r17, r34, r14
+        jz   r17, ksr_r
+        lt   r17, r35, r32
+        jz   r17, ksr_l
+        mov  r1, r10
+        mov  r2, r34
+        call kixg
+        mov  r37, r0
+        mov  r1, r10
+        mov  r2, r35
+        call kixg
+        mov  r38, r0
+        mov  r1, r37
+        mov  r2, r38
+        call kncmp
+        li   r16, 0
+        lt   r17, r16, r0
+        jnz  r17, ksr_b
+        mov  r3, r37
+        addi r34, r34, 1
+        jmp  ksr_p
+ksr_b:  mov  r3, r38
+        addi r35, r35, 1
+        jmp  ksr_p
+ksr_l:  mov  r1, r10
+        mov  r2, r34
+        call kixg
+        mov  r3, r0
+        addi r34, r34, 1
+        jmp  ksr_p
+ksr_r:  mov  r1, r10
+        mov  r2, r35
+        call kixg
+        mov  r3, r0
+        addi r35, r35, 1
+ksr_p:  mov  r1, r11
+        mov  r2, r36
+        call kixs
+        addi r36, r36, 1
+        jmp  ksr_m
+ksr_n:  mov  r13, r32
+        jmp  ksr_i
+ksr_s:  mov  r17, r10                   ; the pass's output is the next one's input
+        mov  r10, r11
+        mov  r11, r17
+        add  r12, r12, r12
+        jmp  ksr_w
+ksr_d:  li   r0, 0
+        ret
+ksr_x:  li   r11, 0
+        li   r0, -1
+        ret
+
+; klrend: the r9 entries of the index r10, in its order, as lines -> r0 the text's head, or -1 (past the budget;
+; nothing kept). r12 the head, r13 the length, r14 the chunk being filled, r32 the place in it, r34 1 once the
+; budget is gone.
+klrend: li   r1, 8200
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, krn_x
+        mov  r12, r0
+        li   r13, 0
+        li   r14, 0
+        li   r32, 65520                 ; full: the first byte makes a chunk
+        li   r34, 0
+        li   r35, 0
+krn_l:  lt   r17, r35, r9
+        jz   r17, krn_e
+        mov  r1, r10
+        mov  r2, r35
+        call kixg
+        mov  r36, r0
+        ld.8 r1, r36, 16
+        call ktput
+        li   r1, 32
+        call ktput
+        ld.64 r1, r36, 0
+        call ktdec
+        li   r1, 32
+        call ktput
+        ld.64 r1, r36, 8
+        call ktsdec
+        li   r1, 32
+        call ktput
+        rlen r37, r36
+        li   r38, 17
+krn_n:  lt   r17, r38, r37
+        jz   r17, krn_t
+        ldx.8 r1, r36, r38
+        call ktput
+        addi r38, r38, 1
+        jmp  krn_n
+krn_t:  li   r1, 10
+        call ktput
+        jnz  r34, krn_f
+        addi r35, r35, 1
+        jmp  krn_l
+krn_e:  st.64 r12, r13, 0
+        mov  r0, r12
+        ret
+krn_f:  mov  r1, r12
+        call kltfree
+krn_x:  li   r0, -1
+        ret
+
+; ktput: r1 a byte, put at the text's end (klrend's registers). Uses r0-r2, r16-r17.
+ktput:  jnz  r34, ktp_r
+        li   r16, 65520
+        ne   r17, r32, r16
+        jnz  r17, ktp_w
+        mov  r2, r1
+        div  r17, r13, r16              ; the next chunk's place in the head
+        li   r16, 1024
+        eq   r17, r17, r16
+        jnz  r17, ktp_n
+        li   r1, 65520
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, ktp_n
+        mov  r14, r0
+        li   r16, 65520
+        div  r17, r13, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        addi r17, r17, 8
+        stx.64 r12, r14, r17
+        li   r32, 0
+        mov  r1, r2
+ktp_w:  stx.8 r14, r1, r32
+        addi r32, r32, 1
+        addi r13, r13, 1
+ktp_r:  ret
+ktp_n:  li   r34, 1
+        ret
+
+; ktdec: r1 read unsigned, put in decimal (%llu). ktsdec: r1 read signed (%lld). Use r0-r6, r16-r17; the digits
+; go last first into k_fs +64.
+ktsdec: li   r16, 0
+        le   r17, r16, r1
+        jnz  r17, ktdec
+        sub  r6, r16, r1                ; 0 - r1: -2^63 stays itself, 2^63 read unsigned
+        li   r1, 45
+        call ktput
+        mov  r1, r6
+ktdec:  ld.64 r3, r63, 64
+        li   r4, 0
+        li   r16, 0
+        le   r17, r16, r1
+        jnz  r17, ktd_l
+        li   r16, 1                     ; 2^63 or more: (r1 >> 1) / 5 is r1 / 10
+        shr  r5, r1, r16
+        li   r16, 5
+        div  r5, r5, r16
+        li   r16, 10
+        mul  r17, r5, r16
+        sub  r17, r1, r17
+        addi r17, r17, 48
+        stx.8 r3, r17, r4
+        addi r4, r4, 1
+        mov  r1, r5
+ktd_l:  li   r16, 10
+        mod  r17, r1, r16
+        addi r17, r17, 48
+        stx.8 r3, r17, r4
+        addi r4, r4, 1
+        div  r1, r1, r16
+        jnz  r1, ktd_l
+ktd_o:  addi r4, r4, -1
+        ldx.8 r1, r3, r4
+        call ktput
+        jnz  r4, ktd_o
+        ret
+
+; kltfree: frees the text r1: its chunks and its head.
+kltfree:
+        mov  r6, r1
+        li   r7, 8
+ktf_l:  li   r16, 8200
+        eq   r17, r7, r16
+        jnz  r17, ktf_d
+        ldx.64 r1, r6, r7
+        jz   r1, ktf_d
+        call klfr
+        addi r7, r7, 8
+        jmp  ktf_l
+ktf_d:  mov  r1, r6
+        jmp  klfr
+
+; klread: READ on a listing: r1 the buffer's offset in P's memory (kbuf's), r12 the count, r36 the text, r0 the
+; slot's offset -> r1 the bytes copied (the stub's COPY, a chunk at a time), 0 at the end.
+klread: mov  r37, r0
+        mov  r38, r1
+        ld.64 r16, r63, 0
+        addi r17, r37, 16
+        ldx.64 r13, r16, r17            ; the place read to
+        ld.64 r14, r36, 0
+        sub  r14, r14, r13              ; what is left, at most the count
+        lt   r17, r12, r14
+        jz   r17, klr_c
+        mov  r14, r12
+klr_c:  li   r32, 0
+klr_l:  lt   r17, r32, r14
+        jz   r17, klr_e
+        li   r16, 65520
+        div  r34, r13, r16
+        mod  r35, r13, r16
+        sub  r5, r16, r35               ; to the chunk's end, at most what is still wanted
+        sub  r17, r14, r32
+        lt   r16, r17, r5
+        jz   r16, klr_m
+        mov  r5, r17
+klr_m:  li   r16, 3
+        shl  r17, r34, r16
+        addi r17, r17, 8
+        ldx.64 r2, r36, r17
+        ldc  r16, 0xFFFFFFFF
+        and  r2, r2, r16
+        add  r2, r2, r35
+        li   r1, 0
+        li   r3, 1
+        add  r4, r38, r32
+        host 3                          ; COPY, K to P
+        add  r13, r13, r5
+        add  r32, r32, r5
+        jmp  klr_l
+klr_e:  ld.64 r16, r63, 0
+        addi r17, r37, 16
+        stx.64 r16, r13, r17
+        mov  r1, r14
+        ret

@@ -1,0 +1,25 @@
+;;needs float
+; the values inside the table trap verb-alias (16): the instruction writes the table
+; while it reads them.
+.mem 4096
+        jmp  go
+go:     ldd  r1, t
+        li   r2, 0
+        li   r3, 2
+        li   r4, 0
+        ldd  r5, k
+        li   r6, 0
+        ldd  r7, t
+        li   r8, 8
+        li   r9, 2
+        li   r10, 1
+        li   r11, 0
+        li   r12, 5
+        vgroup.f64 r1, r5, r9          ; pc 13
+        halt
+.data k
+        .zero 16
+.data v
+        .zero 16
+.data t
+        .zero 40

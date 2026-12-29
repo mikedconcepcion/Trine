@@ -1,0 +1,16 @@
+; a reference widened by hand reaches past its object, by design of the cost (SPEC §3.1). r4 is r3's reference
+; with its length raised from 16 to 32, so its span covers r2's header 16 bytes above, and the load reads it:
+; 68719542273 (gen 1, epoch 1, size 16). A check of the length against the header's size would stop it.
+.mem 4096
+li r1, 16
+alloc.pool r2, r1           ; payload 4080, header 4072
+li r1, 16
+alloc.pool r3, r1           ; payload 4056
+ldc r9, 68719476736         ; 16 << 32
+add r4, r3, r9              ; r3 widened to length 32
+li r5, 3
+loop:
+ld.64 r6, r4, 16            ; 4056 + 16 = 4072, r2's header
+addi r5, r5, -1
+jnz r5, loop
+halt

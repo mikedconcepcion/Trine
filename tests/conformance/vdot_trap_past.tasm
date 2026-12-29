@@ -1,0 +1,13 @@
+;;needs float
+; the first span 4 bytes past its object traps span (9) and writes nothing: 15 binary32
+; from offset 8 of a 64-byte object end at 68. rA keeps its n. The trap costs one step.
+.mem 4096
+        jmp  go
+go:     li   r1, 64
+        alloc.arena r10, r1
+        alloc.arena r12, r1
+        li   r11, 8
+        li   r13, 0
+        li   r20, 15
+        vdot.f32x16 r20, r10, r12
+        halt

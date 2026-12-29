@@ -1,0 +1,17 @@
+;;flags --grant dir:tests/hostfs
+; handles run out at 64: the three streams' numbers, one directory,
+; and 60 files. The 61st OPEN is LIMIT (-5). 5 + 60 x 5 + 3 + 2 = 310 steps.
+.data path
+        .ascii "hello.txt"
+        li   r1, 3                 ; pc 0
+        ldd  r2, path              ; pc 1
+        li   r3, 9                 ; pc 2
+        li   r4, 0                 ; pc 3
+        li   r10, 0                ; pc 4: files opened
+loop:   host 7                     ; pc 5
+        lt   r11, r0, r4           ; pc 6: r0 < 0?
+        jnz  r11, done             ; pc 7
+        addi r10, r10, 1           ; pc 8
+        jmp  loop                  ; pc 9
+done:   li   r2, 0                 ; pc 10
+        halt                       ; pc 11

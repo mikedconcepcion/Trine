@@ -1,0 +1,9 @@
+;;flags --replies 5
+; one reply for two requests: the run ends at the second host,
+; inspectable, with the first reply already used.
+        li   r1, 10                ; pc 0
+        host 1                     ; pc 1: r0 = 5
+        add  r2, r1, r0            ; pc 2: r2 = 15
+        host 2                     ; pc 3: no reply left; stop here, step 4
+        add  r2, r2, r0
+        halt

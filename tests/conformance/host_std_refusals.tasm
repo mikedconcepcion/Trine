@@ -1,0 +1,22 @@
+;;flags --host
+; what an ungranted or unknown request gets, and where the standard
+; host stops answering: K 0 and unassigned standard numbers are UNSUPPORTED (-7),
+; the clock and randomness are DENIED (-1) without a grant, input is DENIED, a
+; read from standard output is BAD_HANDLE (-2), and K 5000 is the embedder's,
+; so the CLI (which has no embedder services) ends the run at that stop.
+        host 0                     ; pc 0: -7
+        mov  r10, r0               ; pc 1
+        host 4095                  ; pc 2: -7
+        mov  r11, r0               ; pc 3
+        host 5                     ; pc 4: CLOCK, not granted: -1
+        mov  r12, r0               ; pc 5
+        host 6                     ; pc 6: RANDOM, not granted: -1
+        mov  r13, r0               ; pc 7
+        li   r1, 0                 ; pc 8
+        host 1                     ; pc 9: READ standard input, not granted: -1
+        mov  r14, r0               ; pc 10
+        li   r1, 1                 ; pc 11
+        host 1                     ; pc 12: READ handle 1, write-only: -2
+        mov  r15, r0               ; pc 13
+        host 5000                  ; pc 14: the embedder's: the run stops here
+        halt

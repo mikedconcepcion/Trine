@@ -1,0 +1,5 @@
+; lib/fp_lnofast.tasm: lib/fp_log.tasm without the fast path, for an integer-only engine: every input
+; takes the accurate path. An engine with floats joins lib/fp_lfast.tasm instead.
+fp_lfast:                               ; r0 0: the accurate path
+        li   r0, 0
+        ret

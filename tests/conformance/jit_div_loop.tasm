@@ -1,0 +1,30 @@
+; div and mod compiled, with the interpreter's semantics: C's truncation toward zero, and the
+; remainder taking the dividend's sign. x walks -45..45 by 9 (11 values); the divisor cycles 7, -3, 1, -1, 13.
+; Quotients and remainders go into two order-sensitive checksums (h = h * 31 + v, wrapping), so a wrong sign
+; or a swapped pair changes them. 153 steps: tests/test_budget.c stops it at every step.
+.mem 4096
+.data divs
+        .i64 7, -3, 1, -1, 13
+        li   r1, -45             ; x
+        li   r2, 0               ; k, the divisor's index
+        li   r3, 0               ; quotients' checksum
+        li   r4, 0               ; remainders' checksum
+        li   r9, 46              ; stop at x = 46
+        ldd  r10, divs
+        li   r11, 5
+        li   r12, 8
+        li   r14, 31
+loop:   mul  r5, r2, r12
+        ldx.64 r6, r10, r5       ; d
+        div  r7, r1, r6
+        mod  r8, r1, r6
+        mul  r3, r3, r14
+        add  r3, r3, r7
+        mul  r4, r4, r14
+        add  r4, r4, r8
+        addi r2, r2, 1
+        mod  r2, r2, r11         ; k = (k + 1) mod 5
+        addi r1, r1, 9
+        lt   r13, r1, r9
+        jnz  r13, loop
+        halt

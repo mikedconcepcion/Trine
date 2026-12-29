@@ -1,0 +1,25 @@
+; a reference the loop WRITES is cached, and checked again right after each write. r2 switches
+; between A and B every pass (xor with A ^ B = 8 ^ 32 = 40) and the loop sums r2[0]: A's 5 and B's 7, four of each,
+; 48. A base kept from the first check would read A all eight times: 40.
+.mem 4096
+        li   r1, 16
+        alloc.arena r3, r1       ; A: payload 8
+        alloc.arena r4, r1       ; B: payload 32
+        li   r6, 0
+        li   r5, 5
+        stx.64 r3, r5, r6        ; A[0] = 5
+        li   r5, 7
+        stx.64 r4, r5, r6        ; B[0] = 7
+        alloc.arena r7, r1       ; C: payload 56; ends the region before the loop's
+        xor  r12, r3, r4         ; A ^ B
+        mov  r2, r3              ; r2 = A
+        li   r8, 0               ; i
+        li   r9, 8               ; n
+        li   r10, 0              ; sum
+loop:   ldx.64 r11, r2, r6       ; pc 14: r2[0]
+        add  r10, r10, r11
+        xor  r2, r2, r12         ; A <-> B
+        addi r8, r8, 1
+        lt   r13, r8, r9
+        jnz  r13, loop
+        halt                     ; pc 20; steps 14 + 8 * 6 + 1 = 63

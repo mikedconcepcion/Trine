@@ -1,0 +1,25 @@
+; as jit_call_reguard, with the callee INSIDE the caller's region,
+; so r2 is written in the region and cached per loop instead of region-wide.
+; The return door is inside the loop; its stub must re-establish the cache.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; A, 64 bytes
+        li   r1, 16
+        alloc.arena r3, r1       ; B, 16 bytes
+        jmp  main
+swap:   mov  r2, r3
+        ret
+main:   li   r4, 0
+        li   r5, 8
+        li   r6, 0
+        li   r7, 3
+        li   r9, 7
+loop:   shl  r8, r4, r7
+        ldx.64 r10, r2, r8       ; pc 13: traps at i = 2
+        add  r6, r6, r10
+        stx.64 r2, r9, r8
+        call swap
+        addi r4, r4, 1
+        lt   r11, r4, r5
+        jnz  r11, loop
+        halt

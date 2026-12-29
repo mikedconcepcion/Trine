@@ -1,0 +1,9 @@
+; no host instruction anywhere. The constant pool and a data item
+; both hold 147463 = 0x00024007, the exact word of `host 9`, and a `trap 9`
+; names 9 in the same immediate field: none of them is a request.
+.data blob
+        .i32 147463
+        ldc  r1, 147463
+        ldd  r2, blob
+        halt
+        trap 9

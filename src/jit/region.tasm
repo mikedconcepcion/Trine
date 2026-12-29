@@ -1,0 +1,518 @@
+; ---- a region: jit_emit.c's emit_region, stage 1's path
+; ---------------------------------------------------------- LO, HI set. The body, a word at a time; the
+; fall-off tail; the budget exits; the rets' rare halves; the epilogue; an entry stub at the head and at every
+; door but those after a call or a callx, whose stubs are in the body; the sentinel's stub; the patches. A
+; word has two labels (stage 7): LBL (lbl_pre) before its pre-header guards, where a door's stub, a forward
+; branch and a same-region call land; LBLB (lbl) after them, where a branch back lands.
+
+region: save r8, r12
+        call pgpad
+rg_pad: and  r16, r44, r36              ; jit.c's JIT_PAD16: int3s to a 16-byte boundary
+        jz   r16, rg_go
+        li   r1, 204
+        call e8
+        jmp  rg_pad
+rg_go:  call plan                       ; the plan (plan.tasm, need.tasm)
+        call raplan                     ; stage 11: the loop registers (ra.tasm)
+        li   r51, 0
+        li   r53, 0
+        li   r55, 0
+        li   r16, 0
+        st.64 r62, r16, 2280            ; no rets yet
+        li   r61, 0
+        li   r63, 0
+        st.64 r62, r63, 0               ; no block yet
+        st.64 r62, r63, 16              ; no trap blocks
+        mov  r8, r59
+rg_l:   lt   r16, r8, r60
+        jz   r16, rg_end
+        mov  r1, r8                     ; past an allocated loop's end: written back
+        call rastep
+        mov  r1, r48
+        mov  r2, r8
+        call get8
+        mov  r9, r0                     ; a door
+        jz   r9, rg_nb
+        ld.64 r16, r62, 0
+        jz   r16, rg_nb
+        mov  r1, r61                    ; a block boundary: its count, then a new block
+        call add_steps
+        li   r61, 0
+rg_nb:  le   r16, r8, r59               ; the word after a call or a callx is a door nothing falls
+        jnz  r16, rg_lb                 ; into: its stub here, falling into the pre-header
+        jz   r9, rg_lb
+        mov  r1, r41
+        addi r2, r8, -1
+        call gets32
+        and  r16, r0, r39
+        li   r17, 5                     ; call
+        eq   r17, r16, r17
+        li   r18, 94                    ; callx 0x5E
+        eq   r18, r16, r18
+        or   r17, r17, r18              ; ctl:INDOOR
+        jz   r17, rg_lb
+        ld.64 r1, r62, 2288
+        mov  r2, r8
+        addi r3, r44, 1
+        call put32
+        call prologue
+        mov  r1, r8
+        call door_guards
+        mov  r1, r8
+        call radoor
+rg_lb:  mov  r1, r49
+        mov  r2, r8
+        mov  r3, r44
+        call put32
+        mov  r1, r8                     ; the pre-header guards, an allocated loop's way in, then lbl
+        call pre_guards
+        mov  r1, r8
+        call rahead
+        ld.64 r1, r62, 232
+        mov  r2, r8
+        mov  r3, r44
+        call put32
+        eq   r16, r8, r59               ; the head and every door check the budget, to the next door
+        or   r16, r16, r9
+        jz   r16, rg_nc
+        addi r10, r8, 1
+rg_nx:  lt   r16, r10, r60
+        jz   r16, rg_bc
+        mov  r1, r48
+        mov  r2, r10
+        call get8
+        jnz  r0, rg_bc
+        addi r10, r10, 1
+        jmp  rg_nx
+rg_bc:  sub  r1, r10, r8
+        mov  r2, r8
+        call budget_check
+rg_nc:  li   r16, 1
+        st.64 r62, r16, 0
+        mov  r1, r41
+        mov  r2, r8
+        call gets32
+        mov  r25, r0
+        and  r24, r25, r39
+        li   r17, 63
+        li   r16, 8
+        shr  r16, r25, r16
+        and  r27, r16, r17
+        li   r16, 14
+        shr  r16, r25, r16
+        and  r28, r16, r17
+        li   r16, 20
+        shr  r16, r25, r16
+        and  r29, r16, r17
+        mov  r26, r8
+        addi r61, r61, 1
+        mov  r1, r8                     ; stage 12: a word that overwrites loop registers runs under a view
+        mov  r2, r24
+        call raview
+        ldx.8 r16, r56, r24
+        and  r16, r16, r39
+        callx r16
+        call raunview
+        mov  r1, r8                     ; stage 8: the re-guard after a write
+        call regd
+        addi r8, r8, 1
+        jmp  rg_l
+rg_end: mov  r1, r61                    ; fell out of the region's end
+        call add_steps
+        call raend
+        eq   r16, r60, r47
+        jz   r16, rg_ex
+        mov  r63, r44                   ; the code's end: pc-overrun after a one-step budget check
+        li   r1, 1
+        mov  r2, r60
+        call budget_check
+        li   r1, 1
+        li   r2, 6
+        li   r3, 0
+        li   r4, 0
+        mov  r5, r60
+        li   r6, 0
+        call stop_at
+        jmp  rg_cold
+rg_ex:  mov  r1, r60
+        call exit_to
+rg_cold: call pgpad
+        li   r8, 0                      ; the budget exits, in order
+rc_l:   lt   r16, r8, r55
+        jz   r16, rg_epi
+        li   r16, 2
+        shl  r2, r8, r16
+        mov  r1, r54
+        call get32
+        mov  r9, r0
+        li   r16, 2
+        shl  r2, r8, r16
+        addi r2, r2, 1
+        mov  r1, r54
+        call get32
+        mov  r10, r0
+        mov  r1, r9
+        mov  r2, r44
+        call poke_rel
+        li   r16, 2                     ; its loop written back
+        shl  r2, r8, r16
+        addi r2, r2, 2
+        mov  r1, r54
+        call get32
+        mov  r1, r0
+        call rafl                       ; ctl:RANOBUDGET
+        mov  r1, r10
+        call exit_to
+        addi r8, r8, 1
+        jmp  rc_l
+rg_epi: call pgpad
+        call trap_exits                 ; the out-of-line trap blocks (stage 2)
+        call pgpad
+        li   r8, 0                      ; the rets' rare halves, in the rets' order: the halt (an
+rr_l:   ld.64 r16, r62, 2280            ; empty stack ends the run, frame 0's saved registers put back first),
+        lt   r16, r8, r16               ; then the restore of a frame that saved, jumping back
+        jz   r16, rr_e
+        li   r16, 2
+        shl  r9, r8, r16
+        ld.64 r1, r62, 2272
+        mov  r2, r9
+        call get32
+        mov  r1, r0
+        mov  r2, r44
+        call poke_rel
+        call emit_restore
+        ld.64 r1, r62, 2272
+        addi r2, r9, 1
+        call get32
+        mov  r5, r0
+        li   r1, 1
+        li   r2, 0xFFFF
+        li   r3, 0
+        li   r4, 0
+        li   r6, 0
+        call stop_at
+        ld.64 r1, r62, 2272
+        addi r2, r9, 2
+        call get32
+        mov  r10, r0
+        ld.64 r1, r62, 2272
+        addi r2, r9, 3
+        call get32
+        mov  r2, r0
+        mov  r1, r10
+        call emit_restore_cold
+        addi r8, r8, 1
+        jmp  rr_l
+rr_e:   call pgpad
+        mov  r11, r44
+        call epilogue
+        call pgpad
+        mov  r8, r59                    ; the entry stubs
+st_l:   lt   r16, r8, r60
+        jz   r16, st_sen
+        eq   r16, r8, r59
+        jnz  r16, st_do
+        mov  r1, r48
+        mov  r2, r8
+        call get8
+        jz   r0, st_nx
+st_do:  ld.64 r1, r62, 2288             ; a door emitted in the body has its entry there
+        mov  r2, r8
+        call get32
+        jz   r0, st_be
+        mov  r3, r0
+        mov  r1, r46
+        mov  r2, r8
+        call put32
+        jmp  st_nx
+st_be:  mov  r9, r44
+        call prologue
+        mov  r1, r8                     ; a door inside a loop establishes the slots it needs itself
+        call door_guards
+        mov  r1, r8                     ; and inside an allocated loop, loads it
+        call radoor
+        li   r1, 0xE9
+        call e8
+        mov  r10, r44
+        mov  r1, r49
+        mov  r2, r8
+        call get32
+        mov  r1, r10
+        mov  r2, r0
+        call stub_jmp
+        mov  r1, r46
+        mov  r2, r8
+        addi r3, r9, 1
+        call put32
+st_nx:  addi r8, r8, 1
+        jmp  st_l
+st_sen: jz   r63, rg_bf                 ; the sentinel's stub, onto the end-of-code stop
+        mov  r9, r44
+        call prologue
+        li   r1, 0xE9
+        call e8
+        mov  r1, r44
+        mov  r2, r63
+        call stub_jmp
+        mov  r1, r46
+        mov  r2, r60
+        addi r3, r9, 1
+        call put32
+rg_bf:  li   r8, 0                      ; the branches inside the region
+bf_l:   lt   r16, r8, r53
+        jz   r16, rg_ef
+        add  r2, r8, r8
+        mov  r1, r52
+        call get32
+        mov  r9, r0
+        add  r2, r8, r8
+        addi r2, r2, 1
+        mov  r1, r52
+        call get32
+        mov  r1, r49                    ; bit 31: a branch back, to lbl
+        li   r16, 31
+        shr  r17, r0, r16
+        jz   r17, bf_p
+        ld.64 r1, r62, 232
+        ldc  r16, 0x7FFFFFFF
+        and  r0, r0, r16
+bf_p:   mov  r2, r0
+        call get32
+        mov  r1, r9
+        mov  r2, r0
+        call poke_rel
+        addi r8, r8, 1
+        jmp  bf_l
+rg_ef:  li   r8, 0                      ; the exits, to the epilogue
+ef_l:   lt   r16, r8, r51
+        jz   r16, rg_d
+        mov  r1, r50
+        mov  r2, r8
+        call get32
+        mov  r1, r0
+        mov  r2, r11
+        call poke_rel
+        addi r8, r8, 1
+        jmp  ef_l
+rg_d:   ret
+
+; pgpad: in a paged region, int3s to a multiple of 4,096 bytes; in another, nothing
+pgpad:  sub  r16, r60, r59
+        li   r17, 1024                  ; ctl:PAGED
+        lt   r16, r16, r17
+        jnz  r16, pgp_d
+pgp_l:  li   r17, 4095
+        and  r16, r44, r17
+        jz   r16, pgp_d
+        li   r1, 204
+        call e8
+        jmp  pgp_l
+pgp_d:  ret
+
+; stub_jmp: r1 the rel32's place (N), r2 its destination -> the rel32 written
+stub_jmp: save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        li   r1, 0
+        call e32
+        mov  r1, r8
+        mov  r2, r9
+        call poke_rel
+        ret
+
+; ---- the handlers, called by KIND with the word's fields in r24-r29 ----------------------------------------------
+
+k_none: trap 2                          ; never: a region holds only compiled opcodes
+k_mov:  mov  r1, r28
+        call ld_a
+        mov  r1, r27
+        jmp  st_a
+k_li:   li   r16, 14
+        sar  r1, r25, r16
+        call li_a
+        mov  r1, r27
+        jmp  st_a
+k_ldc:  li   r16, 14
+        shr  r2, r25, r16
+        ldc  r16, 0x3FFFF
+        and  r2, r2, r16
+        mov  r1, r42
+        call get64
+        mov  r1, r0
+        call li_a
+        mov  r1, r27
+        jmp  st_a
+k_alu:  mov  r1, r28
+        call ld_a
+        ldx.8 r1, r57, r24
+        and  r1, r1, r39
+        mov  r2, r29
+        call alu_a
+        mov  r1, r27
+        jmp  st_a
+k_mul:  mov  r1, r28
+        call ld_a
+        mov  r1, r29
+        call imul_a
+        mov  r1, r27
+        jmp  st_a
+k_un:   mov  r1, r28                    ; not, neg: 48 F7 D0 / D8
+        call ld_a
+        ldx.8 r1, r57, r24
+        and  r1, r1, r39
+        li   r16, 16
+        shl  r1, r1, r16
+        li   r16, 0xF748
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+k_sh:   mov  r1, r28                    ; shl, shr, sar: 48 D3 E0 / E8 / F8, the count in rcx
+        call ld_a
+        mov  r1, r29
+        call ld_c
+        ldx.8 r1, r57, r24
+        and  r1, r1, r39
+        li   r16, 16
+        shl  r1, r1, r16
+        li   r16, 0xD348
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+k_addi: mov  r1, r28                    ; add rax, imm32 (48 05), the 12-bit immediate sign-extended
+        call ld_a
+        li   r1, 0x0548
+        li   r2, 2
+        call ebn
+        li   r16, 20
+        sar  r1, r25, r16
+        call e32
+        mov  r1, r27
+        jmp  st_a
+k_cmp:  mov  r1, r28                    ; cmp rax, rC; setcc al; movzx rax, al
+        call ld_a
+        li   r1, 0x3B
+        mov  r2, r29
+        call alu_a
+        ldx.8 r1, r57, r24
+        and  r1, r1, r39
+        li   r16, 8
+        shl  r1, r1, r16
+        ldc  r16, 0xC0000F
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        ldc  r1, 0xC0B60F48
+        li   r2, 4
+        call ebn
+        mov  r1, r27
+        jmp  st_a
+k_jmp:  li   r16, 14                    ; the block's count; in the region a jmp to fix, else an exit
+        sar  r16, r25, r16
+        add  r30, r26, r16
+        mov  r1, r61
+        call add_steps
+        li   r61, 0
+        mov  r1, r30                    ; leaving an allocated loop: written back
+        call raleaves
+        jz   r0, kj_in
+        call racur
+kj_in:  call in_region
+        jz   r0, kj_out
+        li   r1, 0xE9
+        call e8
+        mov  r1, r44
+        call bback
+        li   r1, 0
+        jmp  e32
+kj_out: mov  r1, r30
+        jmp  branch_out
+k_jz:   li   r16, 14                    ; the count BEFORE the test (add writes the flags); test rax, rax
+        sar  r16, r25, r16
+        add  r30, r26, r16
+        mov  r1, r61
+        call add_steps
+        li   r61, 0
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0xC08548
+        li   r2, 3
+        call ebn
+        ldx.8 r31, r57, r24
+        and  r31, r31, r39
+        mov  r1, r30
+        call raleaves
+        mov  r33, r0                    ; it leaves an allocated loop
+        call in_region
+        jz   r0, kz_out
+        jnz  r33, kz_out
+        li   r16, 8                     ; jz/jnz to fix
+        shl  r1, r31, r16
+        addi r1, r1, 15
+        li   r2, 2
+        call ebn
+        mov  r1, r44
+        call bback
+        li   r1, 0
+        jmp  e32
+kz_out: li   r16, 1                     ; the inverse over an exit
+        xor  r31, r31, r16
+        li   r16, 8
+        shl  r1, r31, r16
+        addi r1, r1, 15
+        li   r2, 2
+        call ebn
+        mov  r32, r44
+        li   r1, 0
+        call e32
+        jz   r33, kz_nf
+        call racur
+kz_nf:  call in_region
+        jz   r0, kz_br
+        li   r1, 0xE9                   ; to its target in the region
+        call e8
+        mov  r1, r44
+        call bback
+        li   r1, 0
+        call e32
+        jmp  kz_p
+kz_br:  mov  r1, r30
+        call branch_out
+kz_p:   mov  r1, r32
+        mov  r2, r44
+        jmp  poke_rel
+k_stop: mov  r1, r61                    ; halt: TRINE_JIT_HALT; trap: user, with K; host: host, with K
+        li   r2, 0xFFFF
+        li   r3, 0
+        li   r4, 0
+        jz   r24, ks_go
+        li   r2, 1
+        li   r16, 7
+        ne   r16, r24, r16
+        jnz  r16, ks_k
+        li   r2, 20
+ks_k:   li   r3, 1
+        li   r16, 14
+        shr  r4, r25, r16
+        ldc  r16, 0x3FFFF
+        and  r4, r4, r16
+ks_go:  mov  r5, r26
+        li   r6, 1
+        li   r61, 0
+        jmp  stop_at
+
+; bback: r1 a branch's place, r30 its target in the region -> a BFIX, bit 31 set when it goes back (to lbl)
+bback:  le   r16, r30, r26
+        li   r17, 31
+        shl  r16, r16, r17
+        or   r2, r30, r16
+        jmp  bfix_add
+
+; in_region: r30 a target -> r0 1 when LO <= it < HI
+in_region: le r16, r59, r30
+        lt   r0, r30, r60
+        and  r0, r0, r16
+        ret

@@ -1,0 +1,262 @@
+; ---- memory, chunks, and the names' tables -------------------------------------------------------------------
+
+; zalloc: r1 bytes (1 to 65,534) -> r0 a new zeroed arena object. What it takes (8 + r1 rounded up to 8) is counted
+; against 32 MiB less 64 KiB (the data items live at the top), so the bound is a message, never an alloc trap.
+; Uses r16-r19.
+zalloc: addi r16, r1, 15
+        li   r17, -8
+        and  r16, r16, r17
+        ld.64 r17, r45, 80
+        add  r17, r17, r16
+        ldc  r18, 33488896
+        ltu  r19, r18, r17
+        jnz  r19, z_oom
+        st.64 r45, r17, 80
+        alloc.arena r0, r1
+        ret
+z_oom:  ldd  r1, m_oom
+        jmp  e_p
+
+; ca_at: r1 a directory, r2 a byte position -> r0 the chunk that holds it (made, zeroed, if it is not there yet),
+; r1 the offset in it. Uses r16-r22.
+ca_at:  shr  r20, r2, r36
+        shl  r20, r20, r38
+        ldx.64 r0, r1, r20
+        and  r21, r2, r37
+        jz   r0, ca_new
+        mov  r1, r21
+        ret
+ca_new: mov  r22, r1
+        li   r1, 32768
+        call zalloc
+        stx.64 r22, r0, r20
+        mov  r1, r21
+        ret
+
+; A name's record, an arena object of 18 + its length: +0 the next record in its bucket (0 at the end), +8 its hash
+; (31 bits), +12 its value, +16 its length (at most 63), +17 its table, +18 the name. A table keeps the first of a
+; name: asm.c searches its lists from the start.
+
+; sym_hb: r1 table, r2 object, r3 offset, r4 length -> r16 the hash (FNV-1a over the table and the bytes, its top
+; 31 bits), r18 its bucket's chunk and r17 the bucket's offset in it. Uses r16-r20 only.
+sym_hb: ldc  r16, 0xCBF29CE484222325
+        ldc  r17, 0x100000001B3
+        xor  r16, r16, r1
+        mul  r16, r16, r17
+        add  r18, r3, r4
+        mov  r19, r3
+hb_lp:  lt   r20, r19, r18
+        jz   r20, hb_end
+        ldx.8 r20, r2, r19
+        xor  r16, r16, r20
+        mul  r16, r16, r17
+        addi r19, r19, 1
+        jmp  hb_lp
+hb_end: li   r17, 33
+        shr  r16, r16, r17
+        li   r17, 32767
+        and  r17, r16, r17              ; the bucket: 32,768, 4,096 to a chunk
+        li   r18, 12
+        shr  r18, r17, r18
+        shl  r18, r18, r38
+        ldx.64 r18, r55, r18
+        li   r19, 4095
+        and  r17, r17, r19
+        shl  r17, r17, r38
+        ret
+
+; sym_find: r1 table, r2 object, r3 offset, r4 length -> r0 the record (0: none), r1 its value. Uses r16-r24.
+sym_find:
+        call sym_hb
+        ldx.64 r0, r18, r17
+sf_lp:  jz   r0, sf_no
+        ld.32 r20, r0, 8
+        ne   r21, r20, r16
+        jnz  r21, sf_nx
+        ld.8 r20, r0, 16
+        ne   r21, r20, r4
+        jnz  r21, sf_nx
+        ld.8 r20, r0, 17
+        ne   r21, r20, r1
+        jnz  r21, sf_nx
+        li   r22, 0
+sf_c:   lt   r21, r22, r4
+        jz   r21, sf_yes
+        add  r23, r3, r22
+        ldx.8 r24, r2, r23
+        addi r23, r22, 18
+        ldx.8 r23, r0, r23
+        ne   r21, r24, r23
+        jnz  r21, sf_nx
+        addi r22, r22, 1
+        jmp  sf_c
+sf_yes: ld.32 r1, r0, 12
+        ret
+sf_nx:  ld.64 r0, r0, 0
+        jmp  sf_lp
+sf_no:  li   r1, 0
+        ret
+
+; sym_insert: r1 table, r2 object, r3 offset, r4 length (at most 63), r5 value -> r0 a new record, first in its
+; bucket. The caller has found none of that name. Uses r16-r27.
+sym_insert:
+        save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        mov  r12, r5
+        addi r1, r4, 18
+        call zalloc
+        mov  r21, r0
+        mov  r1, r8
+        mov  r2, r9
+        mov  r3, r10
+        mov  r4, r11
+        call sym_hb
+        st.32 r21, r16, 8
+        st.32 r21, r12, 12
+        st.8 r21, r11, 16
+        st.8 r21, r8, 17
+        ldx.64 r22, r18, r17
+        st.64 r21, r22, 0
+        stx.64 r18, r21, r17
+        mov  r24, r21
+        li   r25, 18
+        mov  r26, r9
+        mov  r27, r10
+        copy r24, r26, r11
+        mov  r0, r21
+        ret
+
+; sym_put: as sym_insert, but if the table has the name already, that record is kept and returned.
+sym_put: save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        mov  r12, r5
+        call sym_find
+        jnz  r0, sp_ret
+        mov  r1, r8
+        mov  r2, r9
+        mov  r3, r10
+        mov  r4, r11
+        mov  r5, r12
+        call sym_insert
+sp_ret: ret
+
+; init_ctype: CT, five tables of 256 bytes, C's "C" locale: at 0 a space (isspace); 256 a name's first byte
+; (letter, '_', '.'); 512 a name's byte (and a digit); 768 a digit's value (hex), -1 for none; 1024 what do_line's
+; scan stops at: 1 ':', 2 '"', 3 ';', 4 '\'.
+init_ctype:
+        li   r16, 0
+ic_lp:  li   r17, 256
+        lt   r18, r16, r17
+        jz   r18, ic_end
+        li   r17, 32
+        eq   r18, r16, r17
+        addi r19, r16, -9
+        li   r17, 5
+        ltu  r19, r19, r17
+        or   r18, r18, r19
+        stx.8 r35, r18, r16
+        li   r17, 32
+        or   r19, r16, r17
+        addi r19, r19, -97
+        li   r17, 26
+        ltu  r18, r19, r17
+        li   r17, 95
+        eq   r19, r16, r17
+        or   r18, r18, r19
+        li   r17, 46
+        eq   r19, r16, r17
+        or   r18, r18, r19
+        addi r20, r16, 256
+        stx.8 r35, r18, r20
+        addi r19, r16, -48
+        li   r17, 10
+        ltu  r21, r19, r17
+        or   r18, r18, r21
+        addi r20, r16, 512
+        stx.8 r35, r18, r20
+        li   r22, -1
+        jz   r21, ic_hex
+        mov  r22, r19
+        jmp  ic_dv
+ic_hex: li   r17, 32
+        or   r19, r16, r17
+        addi r19, r19, -97
+        li   r17, 6
+        ltu  r18, r19, r17
+        jz   r18, ic_dv
+        addi r22, r19, 10
+ic_dv:  addi r20, r16, 768
+        stx.8 r35, r22, r20
+        li   r22, 0
+        li   r17, 58
+        eq   r18, r16, r17
+        jz   r18, ic_s2
+        li   r22, 1
+ic_s2:  li   r17, 34
+        eq   r18, r16, r17
+        jz   r18, ic_s3
+        li   r22, 2
+ic_s3:  li   r17, 59
+        eq   r18, r16, r17
+        jz   r18, ic_s4
+        li   r22, 3
+ic_s4:  li   r17, 92
+        eq   r18, r16, r17
+        jz   r18, ic_s5
+        li   r22, 4
+ic_s5:  addi r20, r16, 1024
+        stx.8 r35, r22, r20
+        addi r16, r16, 1
+        jmp  ic_lp
+ic_end: ret
+
+; init_ops: the instructions (table 5, value op | form << 8) and the directives (table 6, value their .func).
+init_ops:
+        save r8, r11
+        ldd  r8, optab
+        li   r11, 3                     ; an instruction's record: op, form, length, name
+io_tab: rlen r9, r8
+        li   r10, 0
+io_lp:  lt   r16, r10, r9
+        jz   r16, io_nx
+        ldx.8 r5, r8, r10
+        li   r16, 255                   ; an opcode from 0x80 on is a byte with its top bit set
+        and  r5, r5, r16
+        li   r16, 3
+        ne   r16, r11, r16
+        jnz  r16, io_d
+        addi r17, r10, 1
+        ldx.8 r17, r8, r17
+        li   r16, 8
+        shl  r17, r17, r16
+        or   r5, r5, r17
+io_d:   add  r16, r10, r11
+        addi r16, r16, -1
+        ldx.8 r4, r8, r16               ; the length
+        li   r1, 5
+        li   r17, 3
+        eq   r17, r11, r17
+        jnz  r17, io_t
+        li   r1, 6
+io_t:   mov  r2, r8
+        add  r3, r10, r11
+        call sym_insert
+        add  r16, r10, r11
+        addi r16, r16, -1
+        ldx.8 r4, r8, r16
+        add  r10, r10, r11
+        add  r10, r10, r4
+        jmp  io_lp
+io_nx:  li   r16, 3
+        ne   r16, r11, r16
+        jnz  r16, io_ret
+        ldd  r8, dirtab
+        li   r11, 2                     ; a directive's: its .func, length, name
+        jmp  io_tab
+io_ret: ret

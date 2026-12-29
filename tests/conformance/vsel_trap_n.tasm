@@ -1,0 +1,13 @@
+; n = 8,192 traps span (9) at the cost of one step, before any check of either reference: no
+; object holds more than 8,191 elements. rC keeps its n; the destination register pair is not looked at.
+.mem 4096
+        jmp  go
+go:     li   r1, 5
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        li   r5, 8192
+        li   r6, 0
+        li   r7, 9
+        vsel.i64 r1, r3, r5             ; pc 8
+        halt

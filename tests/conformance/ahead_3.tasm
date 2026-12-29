@@ -1,0 +1,35 @@
+; ahead through the register a loop reads and writes through (r16, a cached
+; reference): the cells written and the sum read back are what they are without the requests
+;.
+.mem 262144
+        ldc   r1, 1024
+        alloc.arena r16, r1
+        li    r2, 0
+        ldc   r3, 1016
+        li    r5, 3
+        li    r8, 0
+        li    r11, 64
+        ldc   r12, 4294967297
+lp:     ldx.64 r6, r16, r2
+        add   r7, r2, r11
+        ahead r16, r7, r11
+        add   r6, r6, r5
+        add   r6, r6, r2
+        stx.64 r16, r6, r2
+        ahead r16, r2, r2
+        add   r8, r8, r6
+        add   r5, r5, r12
+        ahead r16, r8, r6
+        addi  r2, r2, 8
+        lt    r4, r2, r3
+        jnz   r4, lp
+        li    r2, 0
+        li    r9, 0
+ck:     ldx.64 r6, r16, r2
+        xor   r9, r9, r6
+        add   r9, r9, r9
+        addi  r2, r2, 8
+        lt    r4, r2, r3
+        jnz   r4, ck
+        li    r16, 0
+        halt

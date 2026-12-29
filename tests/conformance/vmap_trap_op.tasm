@@ -1,0 +1,13 @@
+; an operation of 8 traps verb (15), before either reference is looked at (both null here):
+; the eight operations are 0-7.
+.mem 4096
+        jmp  go
+go:     li   r1, 0
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        li   r5, 2
+        li   r6, 8
+        li   r7, 1
+        vmap.i64 r1, r3, r5             ; pc 8
+        halt

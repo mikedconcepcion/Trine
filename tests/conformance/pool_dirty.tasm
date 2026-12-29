@@ -1,0 +1,55 @@
+; a pool block placed (the pool growing down) over memory the arena wrote before a reset reads
+; zero: 1.0.0 returned the arena's bytes here. Then a block reused from the free list reads zero too.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 2000
+        alloc.arena r2, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 250
+f1:
+        stx.64 r2, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f1
+        reset
+        li   r1, 3000
+        alloc.pool r12, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 375
+        li   r13, 0
+h2:
+        ldx.64 r10, r12, r9
+        mul  r13, r13, r11
+        add  r13, r13, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h2
+        li   r1, 40
+        alloc.pool r14, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 5
+f3:
+        stx.64 r14, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f3
+        free r14
+        alloc.pool r15, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 5
+        li   r16, 0
+h4:
+        ldx.64 r10, r15, r9
+        mul  r16, r16, r11
+        add  r16, r16, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        li   r2, 0
+        li   r14, 0
+        halt

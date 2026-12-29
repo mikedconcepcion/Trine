@@ -1,0 +1,51 @@
+;;needs float
+; a loop of dependent float instructions whose registers have XMM homes: per pass, x = i + 1 (i2f),
+; then 0.9.0's per-row finish on it: sqrt, to binary32 and back, times 3, to binary32 and back, 1 over that, to
+; binary32 -- the bits added into r22 as an integer (an integer read of a home). Then a NaN of every kind: inf + -inf
+; (fadd), inf - inf (fsub), 0 x inf (fmul), 0 / 0 (fdiv), sqrt -1 (fsqrt), each canonical; a binary32 NaN with a
+; payload widened (s2f) and a double NaN with a payload narrowed (f2s), each canonical; fneg of a NaN flips its sign
+; and nothing else (an integer instruction). Twelve registers are float ones, so the pool of ten runs out: r7 and
+; r14, used least, stay in the file. The planner dump (TRINE_RADUMP, a profiling build) shows the homes.
+;
+;   r22  the sum of the twelve binary32 bit patterns of 1 / (3 sqrt(i + 1)), i = 0..11
+;   r9-r13, r15, r16  the canonical NaN 0x7FF8000000000000 (9221120237041090560); r17 binary32's 0x7FC00000
+;   r18  -NaN: 0xFFF8000000000000 (-2251799813685248)
+.mem 4096
+.entry main
+main:
+    ldc r4, 0x4008000000000000
+    ldc r6, 0x3FF0000000000000
+    ldc r8, 0x7FF0000000000000
+    ldc r19, 0xFFF0000000000000
+    ldc r7, 0x7FC12345
+    ldc r14, 0x7FF0000000ABCDEF
+    li r20, 0
+    li r21, 12
+    li r22, 0
+loop:
+    addi r23, r20, 1
+    i2f r1, r23
+    fsqrt r2, r1
+    f2s r2, r2
+    s2f r2, r2
+    fmul r3, r2, r4
+    f2s r3, r3
+    s2f r3, r3
+    fdiv r5, r6, r3
+    f2s r5, r5
+    add r22, r22, r5
+    fadd r9, r8, r19
+    fsub r10, r8, r8
+    fsub r12, r6, r6
+    fmul r11, r12, r8
+    fdiv r12, r12, r12
+    fneg r13, r6
+    fsqrt r13, r13
+    s2f r15, r7
+    f2s r17, r14
+    fmul r16, r9, r1
+    fneg r18, r10
+    addi r20, r20, 1
+    lt r24, r20, r21
+    jnz r24, loop
+    halt

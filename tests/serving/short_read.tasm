@@ -1,0 +1,13 @@
+;;flags --grant stdin
+; READ on standard input returns what has arrived. The producer sends "hello\n", waits two seconds, then sends
+; "world\n".
+.data buf
+        .zero 64
+        li   r1, 0                 ; pc 0: standard input
+        ldd  r2, buf               ; pc 1
+        li   r3, 64                ; pc 2
+        host 1                     ; pc 3: READ -> 6
+        mov  r10, r0               ; pc 4
+        ld.32 r11, r2, 0           ; pc 5: "hell" = 1819043176
+        li   r2, 0                 ; pc 6: a reference prints as a raw number: clear it
+        halt                       ; pc 7

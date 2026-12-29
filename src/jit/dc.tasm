@@ -1,0 +1,344 @@
+; A slot must pay. Each hoisted use saves a check, weighted 16^depth (the loops around it, counted to 4). Each guard
+; it needs costs, where a use can be reached (NA): 4 at a door (the region's head, a return point after call, callx
+; or host, a call into the region, after reset or free), 1 at a re-guard after a write, 1 at a pre-header (a depth
+; less, at least 1). The rank becomes what it saves less what it costs, or 0, and a reference ranked 0 is not cached.
+; ST: +2056 NA (8 bytes a pc from LO: the candidates a use of which can be reached from there)   +2064 DCG (8 bytes a
+;   pc: the candidates the word dereferences)   +2072 DCF (8 bytes a pc: its branch target in the region - LO + 1;
+;   bit 32 it falls through; bits 40-46 1 + the re-guarded register it writes)   +2080 a KiB, the gains then the costs
+;   (8 bytes a register)   +2088 the candidates (a bit a register with uses)
+
+doorcost: save r8, r15
+        li   r8, 0                      ; the candidates; the gains and costs cleared
+        li   r9, 0
+        ld.64 r10, r62, 2080
+dc_c:   li   r16, 64
+        lt   r16, r8, r16
+        jz   r16, dc_c2
+        shl  r17, r8, r38
+        li   r16, 0
+        stx.64 r10, r16, r17
+        addi r17, r17, 512
+        stx.64 r10, r16, r17
+        li   r16, 2
+        shl  r17, r8, r16
+        addi r17, r17, 384
+        ldx.32 r16, r62, r17
+        jz   r16, dc_cn
+        li   r16, 1
+        shl  r16, r16, r8
+        or   r9, r9, r16
+dc_cn:  addi r8, r8, 1
+        jmp  dc_c
+dc_c2:  st.64 r62, r9, 2088
+        mov  r8, r59                    ; each word's facts, once
+dc_g:   lt   r16, r8, r60
+        jz   r16, dc_p
+        mov  r1, r8
+        call wd_at
+        mov  r10, r0                    ; the word
+        mov  r11, r1                    ; its facts
+        and  r1, r10, r39
+        call opg
+        li   r12, 0                     ; what it dereferences: a load's B, a store's A, copy's both
+        li   r16, 4
+        shr  r16, r0, r16
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, dc_ga
+        li   r16, 14
+        shr  r16, r10, r16
+        li   r17, 63
+        and  r16, r16, r17
+        li   r17, 1
+        shl  r12, r17, r16
+dc_ga:  li   r16, 5
+        shr  r16, r0, r16
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, dc_gb
+        li   r16, 8
+        shr  r16, r10, r16
+        li   r17, 63
+        and  r16, r16, r17
+        li   r17, 1
+        shl  r17, r17, r16
+        or   r12, r12, r17
+dc_gb:  ld.64 r16, r62, 2088
+        and  r3, r12, r16
+        ld.64 r1, r62, 2064
+        sub  r2, r8, r59
+        call put64
+        li   r13, 0                     ; the flow
+        li   r16, 8                     ; past an end: nothing
+        and  r16, r11, r16
+        jnz  r16, dc_gs
+        and  r16, r10, r39
+        li   r17, 2
+        eq   r16, r16, r17              ; jmp: no fall-through
+        jnz  r16, dc_gt
+        addi r16, r8, 1
+        lt   r16, r16, r60
+        jz   r16, dc_gt
+        li   r13, 1
+        li   r16, 32
+        shl  r13, r13, r16
+        ld.64 r1, r62, 1936             ; the register it writes, if re-guarded
+        sub  r2, r8, r59
+        call get8
+        jz   r0, dc_gt
+        addi r16, r0, -1
+        ld.64 r17, r62, 2040
+        shr  r17, r17, r16
+        li   r18, 1
+        and  r17, r17, r18
+        jz   r17, dc_gt                 ; ctl:DCKILL
+        li   r16, 40
+        shl  r16, r0, r16
+        or   r13, r13, r16
+dc_gt:  li   r16, 4
+        and  r16, r11, r16
+        jz   r16, dc_gs
+        li   r16, 14
+        sar  r16, r10, r16
+        add  r16, r8, r16
+        lt   r17, r16, r59
+        jnz  r17, dc_gs
+        lt   r17, r16, r60
+        jz   r17, dc_gs
+        sub  r16, r16, r59
+        addi r16, r16, 1
+        or   r13, r13, r16
+dc_gs:  ld.64 r1, r62, 2072
+        sub  r2, r8, r59
+        mov  r3, r13
+        call put64
+        addi r8, r8, 1
+        jmp  dc_g
+dc_p:   li   r1, 2056                   ; NA, to a fixed point, backward
+        sub  r2, r60, r59
+        shl  r2, r2, r38
+        call czero
+dc_pp:  li   r15, 0                     ; changed
+        li   r11, 0                     ; the next pc's NA
+        mov  r8, r60
+dc_l:   le   r16, r8, r59
+        jnz  r16, dc_e
+        addi r8, r8, -1
+        sub  r9, r8, r59
+        ld.64 r1, r62, 2072
+        mov  r2, r9
+        call get64
+        mov  r10, r0                    ; the flow
+        ld.64 r1, r62, 2064
+        mov  r2, r9
+        call get64
+        mov  r12, r0                    ; its own
+        li   r16, 32
+        shr  r16, r10, r16
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, dc_lt
+        li   r16, 40
+        shr  r16, r10, r16              ; the kill + 1
+        mov  r17, r11
+        jz   r16, dc_lk
+        addi r16, r16, -1
+        li   r18, 1
+        shl  r18, r18, r16
+        li   r19, -1
+        xor  r18, r18, r19
+        and  r17, r17, r18
+dc_lk:  or   r12, r12, r17
+dc_lt:  and  r16, r10, r35              ; the target + 1
+        jz   r16, dc_lc
+        ld.64 r1, r62, 2056
+        addi r2, r16, -1
+        call get64
+        or   r12, r12, r0
+dc_lc:  mov  r11, r12
+        ld.64 r1, r62, 2056
+        mov  r2, r9
+        call get64
+        eq   r16, r0, r12
+        jnz  r16, dc_l
+        ld.64 r1, r62, 2056
+        mov  r2, r9
+        mov  r3, r12
+        call put64
+        li   r15, 1
+        jmp  dc_l
+dc_e:   jnz  r15, dc_pp
+        li   r11, 0                     ; the gains and costs, forward; the depth from DD
+        mov  r8, r59
+dc_w:   lt   r16, r8, r60
+        jz   r16, dc_r
+        sub  r9, r8, r59
+        ld.64 r1, r62, 240
+        mov  r2, r9
+        call gets32
+        add  r11, r11, r0
+        mov  r16, r11
+        li   r17, 4
+        lt   r18, r16, r17
+        jnz  r18, dc_w1
+        li   r16, 4
+dc_w1:  li   r17, 2
+        shl  r16, r16, r17
+        li   r12, 1
+        shl  r12, r12, r16              ; the weight, 16^depth
+        mov  r1, r8
+        call wd_at
+        mov  r13, r0                    ; the word
+        li   r16, 32                    ; ld.64, st.64, ldx, stx: its reference gains
+        and  r16, r1, r16
+        jz   r16, dc_w2
+        li   r16, 64
+        and  r16, r1, r16
+        li   r17, 8
+        jz   r16, dc_wa
+        li   r17, 14
+dc_wa:  shr  r16, r13, r17
+        li   r17, 63
+        and  r16, r16, r17
+        shl  r16, r16, r38
+        ld.64 r17, r62, 2080
+        ldx.64 r18, r17, r16
+        add  r18, r18, r12
+        stx.64 r17, r18, r16
+dc_w2:  li   r15, 0                     ; the doors' guards
+        eq   r16, r8, r59
+        jz   r16, dc_w3
+        ld.64 r1, r62, 2056
+        li   r2, 0
+        call get64
+        mov  r15, r0
+        jmp  dc_w4
+dc_w3:  mov  r1, r48                    ; a return point: a door after call, callx or host
+        mov  r2, r8
+        call get8
+        jz   r0, dc_w4                  ; ctl:DCRET
+        addi r1, r8, -1
+        call wd_at
+        and  r16, r0, r39
+        li   r17, 5
+        eq   r17, r16, r17
+        li   r18, 7
+        eq   r18, r16, r18
+        or   r17, r17, r18
+        li   r18, 0x5E
+        eq   r18, r16, r18
+        or   r17, r17, r18
+        jz   r17, dc_w4
+        ld.64 r1, r62, 2056
+        mov  r2, r9
+        call get64
+        mov  r15, r0
+dc_w4:  and  r16, r13, r39              ; the op
+        li   r17, 5
+        eq   r17, r16, r17
+        jz   r17, dc_w5
+        li   r16, 14                    ; a call into the region: its target's
+        sar  r16, r13, r16
+        add  r16, r8, r16
+        lt   r17, r16, r59
+        jnz  r17, dc_w6
+        lt   r17, r16, r60
+        jz   r17, dc_w6
+        ld.64 r1, r62, 2056
+        sub  r2, r16, r59
+        call get64
+        or   r15, r15, r0
+        jmp  dc_w6
+dc_w5:  addi r17, r16, -75              ; 0x4B-0x4E, free or reset, and alloc.arena or alloc.pool: the
+        li   r18, 4                     ; next pc's, rA's among them, so no re-guard of its own below
+        ltu  r17, r17, r18
+        jz   r17, dc_w6
+        li   r14, 0
+        addi r2, r8, 1
+        lt   r16, r2, r60
+        jz   r16, dc_w7
+        ld.64 r1, r62, 2056
+        sub  r2, r2, r59
+        call get64
+        or   r15, r15, r0
+        jmp  dc_w7
+dc_w6:  li   r14, 0                     ; the re-guard after a write to a re-guarded reference
+        addi r2, r8, 1
+        lt   r16, r2, r60
+        jz   r16, dc_w7
+        ld.64 r1, r62, 1936
+        mov  r2, r9
+        call get8
+        jz   r0, dc_w7
+        addi r16, r0, -1
+        ld.64 r17, r62, 2040
+        shr  r17, r17, r16
+        li   r18, 1
+        and  r17, r17, r18
+        jz   r17, dc_w7
+        shl  r14, r18, r16
+        ld.64 r1, r62, 2056
+        addi r2, r9, 1
+        call get64
+        and  r14, r14, r0
+dc_w7:  ld.64 r10, r62, 2088            ; the costs, of the candidates
+        and  r1, r14, r10
+        mov  r2, r12
+        call dcadd
+        add  r2, r12, r12
+        add  r2, r2, r12
+        add  r2, r2, r12                ; ctl:DOORW
+        and  r1, r15, r10
+        call dcadd
+        ld.64 r1, r62, 200              ; a pre-header: a site here, needed here
+        mov  r2, r9
+        call get64
+        and  r14, r0, r10
+        jz   r14, dc_wn
+        ld.64 r1, r62, 2056
+        mov  r2, r9
+        call get64
+        and  r1, r14, r0
+        li   r16, 4
+        shr  r2, r12, r16
+        jnz  r2, dc_wp
+        li   r2, 1
+dc_wp:  call dcadd                      ; ctl:PREHCOST
+dc_wn:  addi r8, r8, 1
+        jmp  dc_w
+dc_r:   li   r8, 0                      ; the rank: what it saves less what it costs, or 0
+        ld.64 r10, r62, 2080
+dc_rl:  li   r16, 64
+        lt   r16, r8, r16
+        jz   r16, dc_d
+        shl  r17, r8, r38
+        ldx.64 r18, r10, r17
+        addi r19, r17, 512
+        ldx.64 r19, r10, r19
+        li   r20, 0
+        lt   r21, r19, r18
+        jz   r21, dc_rs
+        sub  r20, r18, r19
+dc_rs:  addi r17, r17, 1408
+        stx.64 r62, r20, r17
+        addi r8, r8, 1
+        jmp  dc_rl
+dc_d:   ret
+
+; dcadd: r1 a mask of registers, r2 a weight -> each one's cost += the weight
+dcadd:  ld.64 r17, r62, 2080
+        li   r16, 0
+da_l:   jz   r1, da_d
+        li   r18, 1
+        and  r18, r1, r18
+        jz   r18, da_n
+        shl  r18, r16, r38
+        addi r18, r18, 512
+        ldx.64 r19, r17, r18
+        add  r19, r19, r2
+        stx.64 r17, r19, r18
+da_n:   li   r18, 1
+        shr  r1, r1, r18
+        addi r16, r16, 1
+        jmp  da_l
+da_d:   ret

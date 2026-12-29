@@ -1,0 +1,15 @@
+; `trap` inside a compiled region. The check fails on the 7th pass, after one more instruction in
+; the trap's block (so a trap that did not count its block would be short): trap 5 at its own pc, trap_arg 5,
+; and the interpreter's count: 3 + 6 * 6 + 6 = 45 steps.
+.mem 4096
+        li   r1, 0               ; i
+        li   r2, 7
+        li   r3, 0               ; acc
+loop:   addi r1, r1, 1
+        add  r3, r3, r1
+        lt   r4, r1, r2
+        jnz  r4, ok
+        addi r6, r6, 100         ; in the trap's block
+        trap 5                   ; pc 8
+ok:     addi r5, r5, 2
+        jmp  loop

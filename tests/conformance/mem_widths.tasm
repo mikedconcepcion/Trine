@@ -1,0 +1,17 @@
+; every width, and loads sign-extend
+.mem 4096
+    li  r1, 32
+    alloc.arena r2, r1
+    li  r3, -1
+    st.8  r2, r3, 0
+    ld.8  r4, r2, 0
+    li  r5, 200
+    st.8  r2, r5, 1
+    ld.8  r6, r2, 1
+    li  r7, 1000
+    st.16 r2, r7, 2
+    ld.16 r8, r2, 2
+    ldc r9, 4000000000
+    st.32 r2, r9, 4
+    ld.32 r10, r2, 4
+    halt

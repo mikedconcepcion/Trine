@@ -1,0 +1,21 @@
+; jit_twin_loop, and on the fourth pass the use runs: r13 = (i == 3) after the third. In the twin, which
+; caches nothing, the ldx.64 through r2 = 5 (length 0) traps span at pc 10, its steps exact: acc = 0 + 1 + 2 = 3.
+; Steps: 3, 6 before the loop, 3 passes of 6, jz and the ldx: 29.
+.mem 4096
+        li   r1, 64
+        alloc.arena r3, r1       ; pc 1
+        alloc.arena r9, r1       ; pc 2: the region starts after it
+        li   r2, 5               ; pc 3: a number
+        li   r4, 0               ; i
+        li   r5, 6               ; n
+        li   r6, 0               ; acc
+        li   r13, 0              ; the use's flag
+        li   r7, 3
+loop:   jz   r13, skip           ; pc 9
+        ldx.64 r10, r2, r8       ; pc 10
+skip:   add  r6, r6, r4
+        addi r4, r4, 1
+        eq   r13, r4, r7         ; the use runs on the pass after i reaches 3
+        lt   r12, r4, r5
+        jnz  r12, loop
+        halt

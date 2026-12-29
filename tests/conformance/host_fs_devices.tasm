@@ -1,0 +1,82 @@
+;;flags --grant dir:tests/hostfs
+; the rest of Windows' device names, refused on every platform
+; (SPEC §11.9): CONIN$, CONOUT$, CLOCK$, COM0/LPT0, COM and LPT with a
+; superscript 1-3, and a device name with spaces before its extension. Each is
+; BAD_REQUEST (-3). The controls are names that only look like one; they are
+; allowed, and absent, so NOT_FOUND (-4). 2 + 12 x 4 + 2 = 52 steps.
+.data pa
+        .ascii "conin$"
+.data pb
+        .ascii "CONOUT$.log"
+.data pc
+        .ascii "Clock$"
+.data pd
+        .ascii "com0"
+.data pe
+        .ascii "lpt\xC2\xB9"
+.data pf
+        .ascii "nul .txt"
+.data pg
+        .ascii "sub/Com\xC2\xB3.txt"
+.data ph
+        .ascii "com10"
+.data pi
+        .ascii "console.txt"
+.data pj
+        .ascii "lpt\xC2\xB4"
+.data pk
+        .ascii "conin"
+.data pl
+        .ascii "clock$x"
+        li   r1, 3
+        li   r4, 0
+        ldd  r2, pa
+        li   r3, 6
+        host 7                     ; CONIN$, -3
+        mov  r10, r0
+        ldd  r2, pb
+        li   r3, 11
+        host 7                     ; CONOUT$ with an extension, -3
+        mov  r11, r0
+        ldd  r2, pc
+        li   r3, 6
+        host 7                     ; CLOCK$, any case, -3
+        mov  r12, r0
+        ldd  r2, pd
+        li   r3, 4
+        host 7                     ; COM0, -3
+        mov  r13, r0
+        ldd  r2, pe
+        li   r3, 5
+        host 7                     ; LPT superscript 1, -3
+        mov  r14, r0
+        ldd  r2, pf
+        li   r3, 8
+        host 7                     ; "nul .txt": spaces before the extension, -3
+        mov  r15, r0
+        ldd  r2, pg
+        li   r3, 13
+        host 7                     ; COM superscript 3 in a subdirectory, -3
+        mov  r16, r0
+        ldd  r2, ph
+        li   r3, 5
+        host 7                     ; control: COM10 is a name, -4
+        mov  r17, r0
+        ldd  r2, pi
+        li   r3, 11
+        host 7                     ; control: "console.txt", -4
+        mov  r18, r0
+        ldd  r2, pj
+        li   r3, 5
+        host 7                     ; control:
+        mov  r19, r0
+        ldd  r2, pk
+        li   r3, 5
+        host 7                     ; control: "conin" without the dollar, -4
+        mov  r20, r0
+        ldd  r2, pl
+        li   r3, 7
+        host 7                     ; control: "clock$x", -4
+        mov  r21, r0
+        li   r2, 0
+        halt                       ; 52 steps

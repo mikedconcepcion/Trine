@@ -1,0 +1,19 @@
+; vsel.i32: a destination of another generation traps gen (10) after the source passes.
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r5, 4
+        li   r6, -1
+        li   r7, 1
+        ldd  r1, d
+        li   r2, 0
+        ldc  r9, 281474976710656
+        add  r1, r1, r9
+        vsel.i32 r1, r3, r5
+        halt
+.data s
+        .zero 16
+.data d
+        .zero 32

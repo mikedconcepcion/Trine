@@ -1,0 +1,8 @@
+; freeing a narrowed reference would return the wrong base to the free list
+.mem 4096
+    li r1, 64
+    alloc.pool r2, r1
+    li r3, 32
+    slice r4, r2, r3
+    free r4
+    halt

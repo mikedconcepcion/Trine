@@ -1,0 +1,5 @@
+build/
+*.tbin
+*.exe
+*.elf
+__pycache__/

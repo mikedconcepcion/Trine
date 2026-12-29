@@ -1,0 +1,23 @@
+; a check after a write that FAILS, inside a register-allocated loop (innermost, no call). r2 is
+; re-guarded: after its third pass the loop moves it 8 bytes on, where its "header" is X's first word, 0. The check
+; after that write must leave for the interpreter with the loop's registers written back and its steps counted;
+; the interpreter then traps gen at the next load through r2, pc 8, with i = 3 and acc = 0 + 1 + 2 = 3.
+; Steps: 8 before the loop, 7 + 7 + 8 for three passes, 1 for the load: 31.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; X: payload 8, zeros
+        alloc.arena r9, r1       ; payload 80; ends the region before the loop's
+        li   r4, 0               ; i
+        li   r5, 6               ; n
+        li   r6, 0               ; acc
+        li   r7, 3               ; the pass after which r2 moves
+        li   r8, 0               ; k
+loop:   ldx.64 r10, r2, r8       ; pc 8
+        add  r6, r6, r4
+        addi r4, r4, 1
+        ne   r11, r4, r7
+        jnz  r11, skip
+        addi r2, r2, 8           ; offset 16: generation 0 at 8
+skip:   lt   r12, r4, r5
+        jnz  r12, loop
+        halt

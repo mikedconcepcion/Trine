@@ -1,0 +1,27 @@
+; The hoisted guard tests the object against the WIDEST access made with that
+; reference anywhere in the region. Here that is offset 16 + 8 bytes = 24,
+; against a 16-byte object — so the guard fails at the door and the WHOLE
+; region falls back to the interpreter, including the loop that would have
+; been fine.
+;
+; That is the deliberate design: a failing guard does NOT trap. Trapping at the
+; door would blame the door's pc and report a step count with the loop's
+; instructions missing. Bailing hands the region to the interpreter, which
+; traps at the instruction that actually overruns (pc 9) after the loop's
+; instructions have retired (steps 18). Correctness lives on the slow path
+; instead of being duplicated on the fast one.
+;
+; Cost of the fallback: one out-of-range access de-optimises its whole region.
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1      ; 16-byte object: two 8-byte slots
+    li r5, 7
+    st.64 r2, r5, 0
+    li r6, 3
+loop:
+    ld.64 r3, r2, 0         ; in range every pass
+    add r7, r7, r3
+    addi r6, r6, -1
+    jnz r6, loop
+    ld.64 r4, r2, 16        ; 16 + 8 > 16 -> span trap, at THIS pc
+    halt

@@ -1,0 +1,7 @@
+;;flags --grant random:42
+; RANDOM (K 6): splitmix64 seeded by the grant, reply z >> 1. The two
+; values were computed by an independent Python splitmix64 (SPEC §11.5).
+        host 6                     ; pc 0
+        mov  r10, r0               ; pc 1: 6839728766377637706
+        host 6                     ; pc 2: 1474913046063446145
+        halt                       ; pc 3

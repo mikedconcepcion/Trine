@@ -1,0 +1,4 @@
+; The li, 1,024 calls that push (TRINE_CALL_DEPTH), then the one that traps: 1,026 steps.
+.func f
+        li   r1, 0
+f:      callx r1                   ; pc 1: calls itself until the stack is full

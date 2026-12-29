@@ -1,0 +1,153 @@
+;;needs float
+; vdot2n.f32x16 at its sizes: the object x (65,532 bytes) filled by the program with binary32 of either
+; sign from 2^-7 to 2, y (3,072 bytes) the same. r32: 42 rows of 384 (a chunk of a 384-element column), the
+; destination's first 86 words folded; r33: 21 rows of 768; r34: 129 rows of 127, the largest product,
+; 16,383 (260 words); r35: 4,095 rows of 4, the most rows a destination holds (8,191 words); r36: one row
+; of 16,383 against itself, so its two sums are the same (3 words).
+.mem 262144
+        jmp  go
+go:
+        ldd  r3, x
+        ldc  r13, 6364136223846793005
+        ldc  r14, 1442695040888963407
+        ldc  r15, 0x83FFFFFF83FFFFFF
+        ldc  r16, 0x3C0000003C000000
+        li   r12, 158
+        li   r9, 0
+        li   r8, 8191
+f1:
+        mul  r12, r12, r13
+        add  r12, r12, r14
+        and  r10, r12, r15
+        or   r10, r10, r16
+        stx.64 r3, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f1
+        ldd  r20, y
+        ldc  r13, 6364136223846793005
+        ldc  r14, 1442695040888963407
+        ldc  r15, 0x83FFFFFF83FFFFFF
+        ldc  r16, 0x3C0000003C000000
+        li   r12, 851
+        li   r9, 0
+        li   r8, 384
+f2:
+        mul  r12, r12, r13
+        add  r12, r12, r14
+        and  r10, r12, r15
+        or   r10, r10, r16
+        stx.64 r20, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f2
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 384
+        li   r23, 42
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 86
+        li   r32, 0
+h3:
+        ldx.64 r10, r1, r9
+        mul  r32, r32, r11
+        add  r32, r32, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h3
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 768
+        li   r23, 21
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 44
+        li   r33, 0
+h4:
+        ldx.64 r10, r1, r9
+        mul  r33, r33, r11
+        add  r33, r33, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 127
+        li   r23, 129
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 260
+        li   r34, 0
+h5:
+        ldx.64 r10, r1, r9
+        mul  r34, r34, r11
+        add  r34, r34, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 4
+        li   r23, 4095
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8191
+        li   r35, 0
+h6:
+        ldx.64 r10, r1, r9
+        mul  r35, r35, r11
+        add  r35, r35, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h6
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, x
+        li   r21, 0
+        li   r22, 16383
+        li   r23, 1
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 3
+        li   r36, 0
+h7:
+        ldx.64 r10, r1, r9
+        mul  r36, r36, r11
+        add  r36, r36, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h7
+        li   r1, 0
+        li   r3, 0
+        li   r20, 0
+        halt
+.data x
+        .zero 65532
+.data y
+        .zero 3072
+.data d
+        .zero 65528

@@ -1,0 +1,591 @@
+; src/exe/kfopen.tasm: K opening a file or a listing below a grant, host/files.c's
+; tsh_open_file and the checks tsh_list makes before it reads a directory (klist.tasm makes it), on Windows and on
+; Linux. Joined after kfile.tasm (its k_fs, registers and helpers: kfile.tasm's header).
+; as host/files.c: kreach before an answer that would
+; say what is at a place outside the grant; a write refused when the file has another name; Windows' opens share
+; reading, writing and deleting; Linux's parent of a file to write is a directory (krdir).
+; kopen: r33 the grant's real path, r34 the path's length (k_fs +16), r35 the mode (0 read, 1 write) -> r0 the
+; system's handle, or SPEC 11.3's error (tsh_open_file).
+kopen:  jnz  r61, kol
+        mov  r1, r33
+        ld.64 r2, r63, 16
+        mov  r3, r34
+        li   r4, 92
+        ld.64 r5, r63, 24
+        call kjoin
+        mov  r36, r0                    ; the full path's length
+        call kow16
+        ldc  r38, 0xFFFFFFFF            ; its attributes, or none
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kow_a
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r1, 12                     ; CALL GetFileAttributesW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r38, r0, r16
+kow_a:  jnz  r35, kow_w
+        ldc  r16, 0xFFFFFFFF            ; to read: not a directory
+        eq   r17, r38, r16
+        jnz  r17, kow_r
+        li   r16, 16
+        and  r17, r38, r16
+        jnz  r17, kop_rb
+kow_r:  li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kop_io
+        ldc  r3, 0x80000000             ; GENERIC_READ, every sharing, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+        li   r4, 7
+        li   r6, 3
+        call kcreate
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kop_rg
+        mov  r36, r0
+        mov  r15, r0
+        call kfinal
+        mov  r37, r0
+        li   r38, 0
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kow_t
+        ld.64 r1, r63, 48
+        mov  r2, r37
+        mov  r3, r33
+        li   r4, 0
+        li   r5, 1
+        call kbelow
+        mov  r38, r0
+        jz   r38, kow_t
+        call ktype
+        jnz  r17, kow_x
+        mov  r0, r36
+        ret
+kow_t:  call kclose                     ; not below (DENIED), or below but not a file on disk (BAD_REQUEST)
+        li   r0, -1
+        jz   r38, kop_e
+        li   r0, -3
+kop_e:  ret
+kow_x:  li   r38, 1
+        jmp  kow_t
+kow_w:  ldc  r16, 0xFFFFFFFF            ; to write: not a link, not a directory
+        eq   r17, r38, r16
+        jnz  r17, kow_p
+        li   r16, 1024
+        and  r17, r38, r16
+        jnz  r17, kop_d
+        li   r16, 16
+        and  r17, r38, r16
+        jnz  r17, kop_rb
+kow_p:  call kslash                     ; the parent: it must resolve below the grant
+        mov  r38, r0
+        ld.64 r1, r63, 24
+        mov  r2, r38
+        call krdir
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kop_rn
+        ld.64 r1, r63, 48
+        mov  r2, r0
+        mov  r3, r33
+        li   r4, 1
+        li   r5, 1
+        call kbelow
+        jz   r0, kop_d
+        call kow16
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kop_io
+        li   r3, 128                    ; has it another name? FILE_READ_ATTRIBUTES, OPEN_EXISTING (more_names)
+        li   r4, 7
+        li   r6, 3
+        call kcreate
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kow_k                 ; nothing there to look at: the open answers
+        mov  r36, r0
+        mov  r2, r36
+        ld.64 r1, r63, 72
+        call kad
+        mov  r3, r0
+        li   r1, 19                     ; CALL GetFileInformationByHandle
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r38, r0, r16
+        call kclose
+        jz   r38, kow_k
+        ld.64 r16, r63, 72
+        ld.32 r17, r16, 40              ; nNumberOfLinks
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r17, r16
+        li   r16, 1                     ; ctl:HARDLINK
+        lt   r17, r16, r17
+        jnz  r17, kop_d
+kow_k:  ldc  r3, 0x40000000             ; GENERIC_WRITE, every sharing, CREATE_ALWAYS, NORMAL | OPEN_REPARSE_POINT
+        li   r4, 7
+        li   r6, 2
+        call kcreate
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kgle
+        mov  r36, r0
+        call ktype
+        jnz  r17, kow_y
+        mov  r0, r36
+        ret
+kow_y:  call kclose                     ; a device the name rules missed
+        li   r0, -3
+        ret
+kgle:   li   r16, 2                     ; ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: NOT_FOUND; else IO
+        eq   r17, r1, r16
+        jnz  r17, kop_nf
+        li   r16, 3
+        eq   r17, r1, r16
+        jnz  r17, kop_nf
+kop_io: li   r0, -6
+        ret
+kop_nf: li   r0, -4
+        ret
+kop_d:  li   r0, -1
+        ret
+kop_b:  li   r0, -3
+        ret
+kop_rb: call kreach                     ; BAD_REQUEST, NOT_FOUND or the system's error, unless outside
+        jnz  r0, kop_e
+        jmp  kop_b
+kop_rn: call kreach
+        jnz  r0, kop_e
+        jmp  kop_nf
+kop_rg: mov  r38, r1
+        call kreach
+        jnz  r0, kop_e
+        mov  r1, r38
+        jmp  kgle
+kol_re: mov  r38, r0
+        call kreach
+        jnz  r0, kop_e
+        mov  r0, r38
+        jmp  kol_e
+
+; kreach (files.c's tsh_reach): the deepest name on the full path (k_fs +24, r36 bytes) that exists, resolved,
+; links followed -> r0 0 if that is the grant (r33) or below it, or only the grant is left; -1 (DENIED) if it
+; is outside, or is a link that resolves nowhere. A name that is no link and does not resolve leaves it to the
+; name above.
+kreach: mov  r42, r36
+krc_t:  rlen r16, r33                   ; a name is longer than the grant and its separator
+        addi r16, r16, 1
+        le   r17, r42, r16              ; ctl:NOREACH
+        jnz  r17, krc_0
+        jnz  r61, krc_l
+        ld.64 r1, r63, 24               ; Windows: is the name there, is it a link (not followed)
+        mov  r2, r42
+        ld.64 r3, r63, 32
+        call ku16
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, krc_u
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r1, 12                     ; CALL GetFileAttributesW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r37, r0, r16
+        eq   r17, r37, r16
+        jnz  r17, krc_u                 ; nothing there
+        ld.64 r1, r63, 32               ; where it really is: no access asked, every sharing, links followed
+        call kad
+        mov  r2, r0
+        li   r3, 0
+        li   r4, 7
+        li   r5, 0
+        li   r6, 3                      ; OPEN_EXISTING
+        ldc  r7, 0x2000000              ; FILE_FLAG_BACKUP_SEMANTICS: a directory opens
+        li   r8, 0
+        li   r1, 10                     ; CALL CreateFileW
+        host 7
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, krc_x
+        mov  r15, r0
+        call kfinal
+        mov  r14, r0
+        mov  r2, r15
+        li   r1, 14                     ; CALL CloseHandle
+        host 7
+krc_b:  li   r16, 0
+        lt   r17, r14, r16
+        jnz  r17, krc_x
+        ld.64 r1, r63, 48
+        mov  r2, r14
+        mov  r3, r33
+        li   r4, 1
+        li   r5, 1
+        jz   r61, krc_c
+        li   r5, 0
+krc_c:  call kbelow
+        jz   r0, kop_d
+krc_0:  li   r0, 0
+        ret
+krc_x:  li   r16, 1024                  ; it does not resolve: a link is DENIED
+        and  r17, r37, r16
+        jnz  r17, kop_d
+krc_u:  ld.64 r16, r63, 24              ; the name above it: back to the separator before
+        li   r18, 92
+        jz   r61, krc_v
+        li   r18, 47
+krc_v:  addi r42, r42, -1
+        ldx.8 r17, r16, r42
+        ne   r17, r17, r18
+        jnz  r17, krc_v
+        jmp  krc_t
+krc_l:  ld.64 r20, r63, 24              ; Linux: the name alone, a 0 where it ends (newfstatat, not followed)
+        li   r16, 0
+        stx.8 r20, r16, r42
+        ld.64 r1, r63, 24
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        jz   r0, krc_k
+        call krc_r                      ; nothing there
+        jmp  krc_u
+krc_k:  ld.64 r16, r63, 72
+        ld.32 r17, r16, 24
+        li   r16, 61440
+        and  r17, r17, r16
+        ldc  r16, 40960
+        eq   r17, r17, r16
+        li   r37, 0
+        jz   r17, krc_o
+        li   r37, 1024                  ; a link, as Windows' attribute says it
+krc_o:  ld.64 r1, r63, 24
+        call kopath                     ; where it really is: O_PATH, links followed
+        mov  r15, r0
+        call krc_r
+        li   r16, 0
+        lt   r17, r15, r16
+        jnz  r17, krc_x
+        call kfdlink
+        mov  r14, r0
+        mov  r2, r15
+        li   r1, 3                      ; SYS close
+        host 7
+        jmp  krc_b
+krc_r:  ld.64 r20, r63, 24              ; the full path whole again: the separator back, or its 0
+        li   r16, 47
+        ne   r17, r42, r36
+        jnz  r17, krc_s
+        li   r16, 0
+krc_s:  stx.8 r20, r16, r42
+        ret
+
+; klst: OPEN mode 2's checks (tsh_list's, before it reads the directory): r33 the grant's real path, r34 the
+; path's length (k_fs +16; 0 names the grant) -> r0 0 if there is a listing to make (the directory's real path in
+; k_fs +48, r37 bytes), or SPEC 11.3's error.
+klst:   jnz  r34, kls_j
+        rlen r36, r33                   ; the grant itself
+        ld.64 r20, r63, 24
+        li   r21, 0
+kls_c:  lt   r17, r21, r36
+        jz   r17, kls_z
+        ldx.8 r16, r33, r21
+        stx.8 r20, r16, r21
+        addi r21, r21, 1
+        jmp  kls_c
+kls_z:  li   r16, 0
+        stx.8 r20, r16, r36
+        jmp  kls_r
+kls_j:  mov  r1, r33
+        ld.64 r2, r63, 16
+        mov  r3, r34
+        li   r4, 92
+        jz   r61, kls_s
+        li   r4, 47
+kls_s:  ld.64 r5, r63, 24
+        call kjoin
+        mov  r36, r0
+kls_r:  jnz  r61, kls_l
+        ld.64 r1, r63, 24               ; Windows: a real directory, else NOT_FOUND if nothing is there
+        mov  r2, r36
+        call krdir
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kls_a
+        mov  r37, r0                    ; its length, for klmake
+        ld.64 r1, r63, 48
+        mov  r2, r0
+        mov  r3, r33
+        li   r4, 1
+        li   r5, 1
+        call kbelow
+        jz   r0, kop_d
+        li   r0, 0
+        ret
+kls_a:  call kow16
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kop_nf
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r1, 12                     ; CALL GetFileAttributesW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r0, r0, r16
+        eq   r17, r0, r16
+        jnz  r17, kop_rn
+        jmp  kop_rb
+kls_l:  ld.64 r1, r63, 24               ; Linux: realpath, below, then a directory
+        call kopath
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kol_re
+        mov  r15, r0
+        call kfdlink
+        mov  r37, r0
+        mov  r2, r15
+        ld.64 r1, r63, 72
+        call kad
+        mov  r3, r0
+        li   r1, 5                      ; SYS fstat
+        host 7
+        mov  r38, r0
+        mov  r36, r15
+        call kclose
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kop_io
+        ld.64 r1, r63, 48
+        mov  r2, r37
+        mov  r3, r33
+        li   r4, 1
+        li   r5, 0
+        call kbelow
+        jz   r0, kop_d
+        li   r16, 0
+        lt   r17, r38, r16
+        jnz  r17, kop_b
+        ld.64 r16, r63, 72
+        ld.32 r17, r16, 24
+        li   r16, 61440
+        and  r17, r17, r16
+        li   r16, 16384
+        ne   r17, r17, r16
+        jnz  r17, kop_b
+        li   r0, 0
+        ret
+
+; kow16: the full path (k_fs +24, r36 bytes) in UTF-16 (k_fs +32) -> r37 its units, or -1.
+kow16:  ld.64 r1, r63, 24
+        mov  r2, r36
+        ld.64 r3, r63, 32
+        call ku16
+        mov  r37, r0
+        ret
+; kcreate: CreateFileW(the UTF-16 path, r3 access, r4 sharing, NULL, r6 disposition, flags, NULL); the flags
+; FILE_ATTRIBUTE_NORMAL, and OPEN_REPARSE_POINT when writing (r35).
+kcreate:
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r5, 0
+        li   r7, 128
+        jz   r35, kcr_c
+        ldc  r7, 0x200080
+kcr_c:  li   r8, 0
+        li   r1, 10                     ; CALL CreateFileW
+        host 7
+        ret
+; ktype: r17 0 if r36 is a file on disk (GetFileType: FILE_TYPE_DISK).
+ktype:  mov  r2, r36
+        li   r1, 13                     ; CALL GetFileType
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        li   r16, 1
+        ne   r17, r17, r16
+        ret
+; kclose: closes r36.
+kclose: mov  r2, r36
+        jnz  r61, kcl_x
+        li   r1, 14                     ; CALL CloseHandle
+        host 7
+        ret
+kcl_x:  li   r1, 3                      ; SYS close
+        host 7
+        ret
+; kslash: r0 where the full path (k_fs +24, r36 bytes) has its last separator.
+kslash: ld.64 r16, r63, 24
+        mov  r0, r36
+ksl_l:  addi r0, r0, -1
+        ldx.8 r17, r16, r0
+        li   r18, 92
+        jz   r61, ksl_c
+        li   r18, 47
+ksl_c:  ne   r17, r17, r18
+        jnz  r17, ksl_l
+        ret
+
+; kol: Linux's kopen.
+kol:    mov  r1, r33
+        ld.64 r2, r63, 16
+        mov  r3, r34
+        li   r4, 47
+        ld.64 r5, r63, 24
+        call kjoin
+        mov  r36, r0
+        jnz  r35, kol_w
+        ld.64 r1, r63, 24               ; to read: the file, links followed (realpath)
+        call kopath
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kol_re
+        mov  r15, r0
+        call kfdlink
+        mov  r37, r0
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kol_i
+        ld.64 r1, r63, 48
+        mov  r2, r37
+        mov  r3, r33
+        li   r4, 0
+        li   r5, 0
+        call kbelow
+        jz   r0, kol_d
+        mov  r2, r15
+        ld.64 r1, r63, 72
+        call kad
+        mov  r3, r0
+        li   r1, 5                      ; SYS fstat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kol_b
+        call kreg
+        jnz  r17, kol_b
+        mov  r36, r15
+        call kclose
+        ld.64 r1, r63, 48
+        call kad
+        mov  r3, r0
+        li   r2, -100
+        ldc  r4, 0x80000                ; O_RDONLY | O_CLOEXEC
+        li   r5, 0
+        li   r1, 257                    ; SYS openat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kop_io
+        ret
+kol_d:  li   r38, -1
+        jmp  kol_z
+kol_b:  li   r38, -3
+        jmp  kol_z
+kol_i:  li   r38, -6
+kol_z:  mov  r36, r15
+        call kclose
+        mov  r0, r38
+        ret
+kol_e:  li   r16, -2                    ; ENOENT, ENOTDIR: NOT_FOUND; else IO
+        eq   r17, r0, r16
+        jnz  r17, kop_nf
+        li   r16, -20
+        eq   r17, r0, r16
+        jnz  r17, kop_nf
+        jmp  kop_io
+kol_w:  call kslash                     ; to write: the parent, a directory (krdir), resolved below the grant
+        mov  r38, r0
+        ld.64 r1, r63, 24
+        mov  r2, r38
+        call krdir
+        mov  r37, r0
+        li   r16, 0
+        lt   r17, r37, r16
+        jnz  r17, kop_rn
+        ld.64 r1, r63, 48
+        mov  r2, r37
+        mov  r3, r33
+        li   r4, 1
+        li   r5, 0
+        call kbelow
+        jz   r0, kop_d
+        ld.64 r20, r63, 48
+        ld.64 r21, r63, 56
+        li   r22, 0
+kow_c:  lt   r17, r22, r37
+        jz   r17, kow_n
+        ldx.8 r16, r20, r22
+        stx.8 r21, r16, r22
+        addi r22, r22, 1
+        jmp  kow_c
+kow_n:  ld.64 r20, r63, 24
+        mov  r23, r38
+kow_m:  ldx.8 r16, r20, r23
+        stx.8 r21, r16, r22
+        addi r22, r22, 1
+        addi r23, r23, 1
+        le   r17, r23, r36
+        jnz  r17, kow_m
+        ld.64 r1, r63, 56               ; not through a link, and a regular file if it is there (lstat)
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        jnz  r0, kow_o
+        ld.64 r16, r63, 72
+        ld.32 r17, r16, 24
+        li   r16, 61440
+        and  r17, r17, r16
+        ldc  r16, 40960
+        eq   r18, r17, r16
+        jnz  r18, kop_d
+        call kreg
+        jnz  r17, kop_b
+        ld.64 r16, r63, 72
+        ld.64 r17, r16, 16              ; st_nlink: it has another name
+        li   r16, 1                     ; ctl:HARDLINK
+        lt   r17, r16, r17
+        jnz  r17, kop_d
+kow_o:  ld.64 r1, r63, 56
+        call kad
+        mov  r3, r0
+        li   r2, -100
+        ldc  r4, 0x80241                ; O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666
+        li   r5, 438
+        li   r1, 257                    ; SYS openat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kop_io
+        ret
+; kopath: r1 a path (an object, a 0 at its end) opened O_PATH, links followed -> r0 a descriptor, or -errno.
+kopath: call kad
+        mov  r3, r0
+        li   r2, -100
+        ldc  r4, 0x280000               ; O_PATH | O_CLOEXEC
+        li   r5, 0
+        li   r1, 257                    ; SYS openat
+        host 7
+        ret
+; kreg: r17 0 if k_fs +72's st_mode is a regular file's.
+kreg:   ld.64 r16, r63, 72
+        ld.32 r17, r16, 24
+        li   r16, 61440
+        and  r17, r17, r16
+        ldc  r16, 32768
+        ne   r17, r17, r16
+        ret

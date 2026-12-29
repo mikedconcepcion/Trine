@@ -1,0 +1,37 @@
+; docs/SYNTAX.md's example, pinned so the card cannot drift from the engine.
+; sum of squares 1..10 through an int64 array, then "hi" as bytes
+.mem 4096
+        li   r1, 80              ; 10 elements x 8 bytes
+        alloc.arena r2, r1       ; r2 = reference to a zeroed 80-byte object
+        li   r3, 0               ; i
+        li   r4, 10              ; n
+        li   r5, 3               ; shift for x8 (shifts take a register)
+fill:   addi r6, r3, 1           ; v = i + 1
+        mul  r6, r6, r6          ; v = v * v
+        shl  r7, r3, r5          ; k = i * 8   (ldx/stx take a BYTE offset)
+        stx.64 r2, r6, r7        ; mem[r2 + k] = v
+        addi r3, r3, 1
+        lt   r8, r3, r4
+        jnz  r8, fill
+        call sum                 ; registers are shared: sum reads r2, r4, r5
+        li   r1, 2
+        alloc.arena r9, r1       ; a 2-byte "string"
+        li   r10, 104            ; 'h'  (no character literals)
+        li   r11, 0
+        stx.8 r9, r10, r11
+        li   r10, 105            ; 'i'
+        li   r11, 1
+        stx.8 r9, r10, r11
+        ld.16 r12, r9, 0         ; both bytes, little-endian: 105*256 + 104
+        li   r2, 0               ; clear references so the dump is layout-free
+        li   r9, 0
+        halt
+sum:    li   r20, 0              ; acc
+        li   r21, 0              ; i
+sloop:  shl  r22, r21, r5
+        ldx.64 r23, r2, r22
+        add  r20, r20, r23
+        addi r21, r21, 1
+        lt   r24, r21, r4
+        jnz  r24, sloop
+        ret

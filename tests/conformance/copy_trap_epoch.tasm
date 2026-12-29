@@ -1,0 +1,11 @@
+; copy from an arena reference taken before `reset` traps epoch (11).
+.mem 4096
+        li   r1, 16
+        alloc.arena r4, r1              ; destination, offset 8
+        alloc.arena r2, r1              ; source, offset 32: nothing reuses its place after the reset
+        reset
+        li   r3, 0
+        li   r5, 0
+        li   r6, 1
+        copy r4, r2, r6                 ; pc 7
+        halt

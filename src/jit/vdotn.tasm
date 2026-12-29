@@ -1,0 +1,70 @@
+
+k_vdn:  ldc  r1, 0x8B8B48               ; rcx = n
+        addi r2, r29, 3
+        call ld_to
+        addi r1, r29, 2                 ; rdx = d
+        ldd  r2, t_vdn0
+        call khead
+        call vdotn
+        jmp  kcchk
+
+vdotn:  ldd  r1, t_vdn1                 ; cmp r9, 16383
+        li   r2, 0x86
+        li   r3, 9                      ; span
+        call ec
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: the rows' bytes
+        li   r2, 4
+        call ebn
+        call srcref                     ; r9 = the rows
+        ldd  r1, t_vdn2                 ; movq xmm2, r9; movq xmm4, rdx
+        call ebi
+        ldc  r1, 0x938B48               ; rdx = d
+        addi r2, r29, 2
+        call ld_to
+        ldc  r1, 0x02E2C148             ; shl rdx, 2: y's bytes
+        li   r2, 4
+        call ebn
+        mov  r1, r29
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r29, 1
+        call ld_to
+        li   r1, 2
+        call copy_ref                   ; rax = y
+        ldc  r1, 0xD86E0F4866           ; movq xmm3, rax
+        li   r2, 5
+        call ebn
+        ldc  r1, 0x938B48               ; rdx = n
+        addi r2, r29, 3
+        call ld_to
+        ldc  r1, 0x04E2C148             ; shl rdx, 4: the destination's bytes
+        li   r2, 4
+        call ebn
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref                   ; rax = the destination
+        ldc  r1, 0x838B4C               ; r8 = d
+        addi r2, r29, 2
+        call ld_to
+        ldd  r1, vd_alias               ; ZF: apart
+        li   r2, 0x84
+        li   r3, 16                     ; verb-alias
+        call ec
+        ldc  r1, 0x8B8B48               ; rcx = n
+        addi r2, r29, 3                 ; ctl:VDOTNROWS
+        call ld_to
+        ldd  r1, vd_rows                ; rax = the destination, rdx = 16n
+        jmp  ebi                        ; ebi returns for it
+
+.data t_vdn0                    ; mov r9, rdx; or r9, rcx; imul rdx, rcx; or r9, rdx; mov r8, rdx; add r8, 7;
+.byte 0x49, 0x89, 0xD1, 0x49, 0x09, 0xC9, 0x48, 0x0F, 0xAF, 0xD1, 0x49, 0x09, 0xD1, 0x49, 0x89, 0xD0
+.byte 0x49, 0x83, 0xC0, 0x07, 0x49, 0xC1, 0xE8, 0x03, 0x4D, 0x89, 0xC2, 0x4D, 0x01, 0xFA, 0x49, 0x81, 0xC2
+                                ; shr r8, 3; mov r10, r8; add r10, r15; add r10, imm32
+.data t_vdn1                    ; cmp r9, 16383
+.byte 0x49, 0x81, 0xF9, 0xFF, 0x3F, 0x00, 0x00
+.data t_vdn2                    ; movq xmm2, r9; movq xmm4, rdx
+.byte 0x66, 0x49, 0x0F, 0x6E, 0xD1, 0x66, 0x48, 0x0F, 0x6E, 0xE2

@@ -1,0 +1,8 @@
+trap 0 none
+pc 8
+steps 9
+r1 5
+r2 9
+r4 1
+r5 1
+r6 1

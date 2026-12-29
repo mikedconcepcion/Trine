@@ -1,0 +1,20 @@
+; save at a host's depth of 3,000 (trine run --depth 3000), down to the full stack. Each frame of rec
+; saves r8, sets it to its level and calls the next, until the call stack holds 3,000 frames: the deepest, level
+; 2,999, saves at frame 3,000, its range the last of 3,001. Back up, each ret puts the caller's r8 back, which the
+; caller adds to r9: levels 0 to 2,998, 4,495,501. main's r8 (-1) comes back from level 0's ret; r2 ends at 3,000.
+;;flags --depth 3000
+.entry main
+main:   li   r8, -1
+        li   r2, 0
+        li   r9, 0
+        call rec
+        halt
+rec:    save r8, r8
+        mov  r8, r2
+        addi r2, r2, 1
+        li   r3, 3000
+        lt   r4, r2, r3
+        jz   r4, bottom
+        call rec
+        add  r9, r9, r8
+bottom: ret

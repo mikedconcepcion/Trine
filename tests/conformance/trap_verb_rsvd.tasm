@@ -1,0 +1,12 @@
+; the descriptor's reserved word must be zero, so its spare space stays spare
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 1
+    st.16 r2, r3, 0
+    li r3, 2
+    st.16 r2, r3, 2
+    li r3, 1
+    st.64 r2, r3, 56
+    vop r2
+    halt

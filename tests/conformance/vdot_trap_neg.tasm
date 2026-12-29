@@ -1,0 +1,9 @@
+;;needs float
+; a negative n is a huge one: span (9).
+.mem 4096
+        jmp  go
+go:     li   r10, 0
+        li   r12, 0
+        li   r20, -1
+        vdot2.f32x16 r20, r10, r12
+        halt

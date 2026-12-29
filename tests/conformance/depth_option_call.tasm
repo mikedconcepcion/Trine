@@ -1,0 +1,5 @@
+; a host's call depth (TrineOptions.depth; here trine run --depth 5000): f counts itself in r1 and
+; calls itself; 5,000 calls push, the 5,001st traps call-depth at pc 1. 5,001 rounds of 2 steps: 10,002 steps.
+;;flags --depth 5000
+f:      addi r1, r1, 1
+        call f

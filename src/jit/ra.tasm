@@ -1,0 +1,507 @@
+; ---- stages 11-13: the loop registers and XMM homes (jit_plan.c's ra_plan; jit_x64.h's ra_load,
+; ra_flush, ld_to, st_from; jit_mem.c's ra_reload); the planner: rp.tasm, rpmap.tasm -----------------------------------
+; An innermost loop keeps its busiest guest registers in machine registers: loaded on the way in (after its
+; pre-header guards, and at each door inside it), written back on every way out. The register file is stale inside
+; such a loop and exact everywhere else.
+;
+; ST: +2168 RA (the loop being emitted + 1, 0 none)   +2176 its map's chunk (0 none)   +2184 its offset there
+;     +2192 MAPS (256 bytes a loop: the machine register each guest register is in, 255 none; +64 live, +72 dirty,
+;     +80 head, +88 end, +96 the homes, +128 each one's XMM register, 255 none; a view is a map too)
+;     +2200 LOOPOF (a word a pc from LO: its loop + 1)   +2208 RAW (raplan's)
+;     +2216 the region's loops and views   +2224 CT (a byte a pc from LO: a call or tail lands there)   +2232 VIEWOF
+;     (a word a pc from LO: its view + 1)   +2240 the loop around a view + 1   +2248 the registers it moved
+;     +2256 the word's opcode   +2264 1: the stubs make room for xmm6-xmm15 (a float build on Win64, stage 13)
+
+; rarec: r1 a loop + 1 -> r0 its map's chunk, r1 its offset there (the chunk made when new)
+rarec:  addi r16, r1, -1
+        li   r17, 7
+        shr  r18, r16, r17
+        li   r17, 127
+        and  r16, r16, r17
+        li   r17, 8
+        shl  r1, r16, r17
+        ld.64 r19, r62, 2192
+        shl  r18, r18, r38
+        ldx.64 r0, r19, r18
+        jnz  r0, rr_d
+        li   r17, 32768
+        alloc.arena r0, r17
+        stx.64 r19, r0, r18
+rr_d:   ret
+
+; raset: r1 a loop + 1, or 0 -> the loop being emitted
+raset:  st.64 r62, r1, 2168
+        li   r0, 0
+        jz   r1, rs_z
+        call rarec
+        st.64 r62, r1, 2184
+rs_z:   st.64 r62, r0, 2176
+        ret
+
+; ram: r1 a guest register -> r0 its machine register + 1 in the loop being emitted, 0 none
+ram:    ld.64 r16, r62, 2176
+        li   r0, 0
+        jz   r16, rm_d
+        ld.64 r17, r62, 2184
+        add  r17, r17, r1
+        ldx.8 r0, r16, r17
+        addi r0, r0, 1
+        and  r0, r0, r39
+rm_d:   ret
+
+; rxa: r1 a guest register -> r0 its XMM home + 1 in the loop being emitted, 0 none (xa_of, stage 13)
+rxa:    ld.64 r16, r62, 2176
+        li   r0, 0
+        jz   r16, rx_d
+        ld.64 r17, r62, 2184
+        addi r18, r17, 96
+        ldx.64 r18, r16, r18
+        shr  r18, r18, r1
+        li   r19, 1
+        and  r18, r18, r19
+        jz   r18, rx_d
+        addi r18, r17, 128
+        add  r18, r18, r1
+        ldx.8 r0, r16, r18
+        and  r0, r0, r39
+        addi r0, r0, 1
+rx_d:   ret
+
+; lof: r1 a pc of the region -> r0 its loop + 1, 0 none
+lof:    ld.64 r16, r62, 2216
+        li   r0, 0
+        jz   r16, lo_d
+        sub  r2, r1, r59
+        ld.64 r1, r62, 2200
+        jmp  get32
+lo_d:   ret
+
+; rastep: r1 a pc, at its word's start -> past the loop being emitted: written back, and no loop
+rastep: ld.64 r16, r62, 2176
+        jz   r16, rt_d
+        ld.64 r17, r62, 2184
+        addi r17, r17, 88
+        ldx.64 r17, r16, r17
+        addi r17, r17, 1
+        ne   r17, r17, r1
+        jnz  r17, rt_d
+        call racur
+        li   r1, 0
+        jmp  raset
+rt_d:   ret
+; raend: the region's end -> the loop being emitted written back, and no loop
+raend:  ld.64 r16, r62, 2168
+        jz   r16, re_d
+        call racur
+        li   r1, 0
+        jmp  raset
+re_d:   ret
+
+; rahead: r1 a pc, past its pre-header guards -> at an allocated loop's head: its way in
+rahead: save r8, r9
+        mov  r8, r1
+        call lof
+        jz   r0, rh_d
+        mov  r9, r0
+        mov  r1, r0
+        call rarec
+        addi r1, r1, 80
+        ldx.64 r16, r0, r1
+        ne   r16, r16, r8
+        jnz  r16, rh_d
+        mov  r1, r9
+        call raset
+        mov  r1, r9
+        li   r2, 0
+        call rawalk
+rh_d:   ret
+; radoor: r1 a door's pc, its stub's guards made -> a door inside an allocated loop, not its head, loads it
+radoor: save r8, r9
+        mov  r8, r1
+        call lof
+        jz   r0, rd2_d
+        mov  r9, r0
+        mov  r1, r0
+        call rarec
+        addi r1, r1, 80
+        ldx.64 r16, r0, r1
+        eq   r16, r16, r8
+        jnz  r16, rd2_d
+        mov  r1, r9
+        li   r2, 0
+        call rawalk                     ; ctl:RANODOOR
+rd2_d:  ret
+
+; raleaves: r1 a branch's target -> r0 1 when it leaves the loop being emitted
+raleaves: ld.64 r16, r62, 2176
+        li   r0, 0
+        jz   r16, lv_d
+        ld.64 r17, r62, 2184
+        addi r18, r17, 80
+        ldx.64 r18, r16, r18
+        lt   r0, r1, r18
+        jnz  r0, lv_d
+        addi r18, r17, 88
+        ldx.64 r18, r16, r18
+        lt   r0, r18, r1
+lv_d:   ret
+
+; raview: r1 a pc, r2 its opcode, at its word -> inside an allocated loop, a word with a view: the registers it moves
+; that the loop wrote stored, then the view (jit_emit.c).  raunview: after the word: the loop again, and
+; the moved registers loaded back, but not after call or ret, which come back through a door that loads the loop
+raview: save r8, r10
+        ld.64 r8, r62, 2168
+        jz   r8, rv2_d
+        st.64 r62, r2, 2256
+        sub  r2, r1, r59
+        ld.64 r1, r62, 2232
+        call get32
+        jz   r0, rv2_d
+        mov  r10, r0                    ; the view + 1
+        mov  r1, r10
+        call rarec
+        addi r1, r1, 64
+        ldx.64 r9, r0, r1
+        mov  r1, r8
+        call rarec
+        addi r1, r1, 64
+        ldx.64 r16, r0, r1
+        li   r17, -1
+        xor  r9, r9, r17
+        and  r9, r16, r9                ; moved
+        st.64 r62, r9, 2248
+        st.64 r62, r8, 2240
+        mov  r1, r8
+        li   r2, 3
+        mov  r3, r9
+        call rawalk                     ; ctl:RANOSPILL
+        mov  r1, r10
+        call raset
+rv2_d:  ret
+raunview: save r8, r8
+        ld.64 r8, r62, 2248
+        jz   r8, ru2_d
+        li   r16, 0
+        st.64 r62, r16, 2248
+        ld.64 r1, r62, 2240
+        call raset
+        ld.64 r16, r62, 2256
+        li   r17, 5
+        eq   r17, r16, r17
+        jnz  r17, ru2_d
+        li   r17, 6
+        eq   r17, r16, r17
+        jnz  r17, ru2_d
+        ld.64 r1, r62, 2240
+        li   r2, 4
+        mov  r3, r8
+        call rawalk                     ; ctl:RANORELOAD
+ru2_d:  ret
+
+; racur: the loop being emitted written back (ra_flush).  rafl: r1 a loop + 1, or 0 -> that one's.  rarel: the
+; loop being emitted, what a guard set overwrote (rcx, rdx, r8-r11) loaded back (ra_reload)
+racur:  ld.64 r1, r62, 2168
+rafl:   li   r2, 1
+        jmp  rawalk
+rarel:  ld.64 r1, r62, 2168
+        li   r2, 2
+        jmp  rawalk
+; rawalk: r1 a loop + 1 (0: nothing), r2 0 load every live register, 1 store every dirty one, 2 load the live ones
+; in rcx, rdx or r8-r11, 3 store the dirty ones in the mask r3, 4 load the live ones in it -> in register order
+rawalk: save r8, r13
+        jz   r1, rw_d
+        mov  r11, r2
+        mov  r13, r3
+        call rarec
+        mov  r8, r0
+        mov  r9, r1
+        addi r16, r9, 64
+        li   r17, 1
+        and  r17, r11, r17
+        jz   r17, rw_m
+        addi r16, r9, 72
+rw_m:   ldx.64 r10, r8, r16
+        li   r17, 3
+        lt   r17, r11, r17
+        jnz  r17, rw_m2
+        and  r10, r10, r13
+rw_m2:  li   r12, 0
+rw_l:   shr  r16, r10, r12
+        jz   r16, rw_x
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, rw_n
+        add  r16, r9, r12
+        ldx.8 r1, r8, r16
+        and  r1, r1, r39
+        mov  r2, r12
+        li   r16, 2
+        ne   r16, r11, r16
+        jnz  r16, rw_o
+        li   r16, 0xF06
+        shr  r16, r16, r1
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, rw_n
+rw_o:   li   r16, 1
+        and  r16, r11, r16
+        jnz  r16, rw_s
+        call ld_file
+        jmp  rw_n
+rw_s:   call st_file
+rw_n:   addi r12, r12, 1
+        li   r16, 64
+        lt   r16, r12, r16
+        jnz  r16, rw_l
+rw_x:   jnz  r11, rw_d                  ; mode 0, the way in: then the homes (stage 13)
+        mov  r1, r8
+        mov  r2, r9
+        call raxin
+rw_d:   ret
+
+; raxin: r1 a map's chunk, r2 its offset -> its homes: on Win64 a float build's door first saves the caller's
+; registers it is about to use (xmm_door), then each home is loaded from the file in register order (ra_load)
+raxin:  save r8, r12
+        mov  r8, r1
+        mov  r9, r2
+        addi r16, r9, 96
+        ldx.64 r10, r8, r16
+        jz   r10, ri_d
+        ld.64 r16, r62, 2264
+        jz   r16, ri_l0
+        li   r1, 0                      ; k: how many homes
+        mov  r16, r10
+ri_k:   jz   r16, ri_k2
+        li   r17, 1
+        and  r18, r16, r17
+        add  r1, r1, r18
+        shr  r16, r16, r17
+        jmp  ri_k
+ri_k2:  call xdoor
+ri_l0:  li   r11, 0                     ; ctl:XNOLOAD
+ri_l:   shr  r16, r10, r11
+        jz   r16, ri_d
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, ri_n
+        addi r16, r9, 128
+        add  r16, r16, r11
+        ldx.8 r3, r8, r16
+        and  r3, r3, r39
+        li   r1, 0xF3                   ; movq xmmX, [rbx + 8 r]
+        li   r2, 0x7E
+        mov  r4, r11
+        call ssm
+ri_n:   addi r11, r11, 1
+        li   r16, 64
+        lt   r16, r11, r16
+        jnz  r16, ri_l
+ri_d:   ret
+
+; xdoor: r1 k, a loop's homes -> cmp byte [rsp], k; jae done; for each i < k: cmp byte [rsp], i; ja past it;
+; movups [rsp+16+16i], xmm(6+i); then mov byte [rsp], k (xmm_door: [rsp] counts those saved)
+xdoor:  save r8, r10
+        mov  r8, r1
+        li   r16, 0                     ; ctl:XNOSAVE
+        jnz  r16, xd_d
+        li   r16, 24
+        shl  r16, r8, r16
+        ldc  r1, 0x830F00243C80
+        or   r1, r1, r16
+        li   r2, 6
+        call ebn
+        mov  r9, r44
+        li   r1, 0
+        call e32
+        li   r10, 0
+xd_l:   lt   r16, r10, r8
+        jz   r16, xd_e
+        li   r17, 5                     ; the slot's length: 5, 6 from xmm8, 9 from [rsp+128]
+        li   r16, 2
+        lt   r16, r10, r16
+        jnz  r16, xd_1
+        addi r17, r17, 1
+xd_1:   li   r16, 7
+        lt   r16, r10, r16
+        jnz  r16, xd_2
+        addi r17, r17, 3
+xd_2:   li   r16, 40
+        shl  r17, r17, r16
+        li   r16, 24
+        shl  r16, r10, r16
+        or   r17, r17, r16
+        ldc  r1, 0x7700243C80
+        or   r1, r1, r17
+        li   r2, 6
+        call ebn
+        mov  r1, r10
+        li   r2, 0
+        call xslot
+        addi r10, r10, 1
+        jmp  xd_l
+xd_e:   li   r16, 24
+        shl  r16, r8, r16
+        ldc  r1, 0x2404C6
+        or   r1, r1, r16
+        li   r2, 4
+        call ebn
+        mov  r1, r9
+        mov  r2, r44
+        call poke_rel
+xd_d:   ret
+
+; xslot: r1 i (0-9), r2 1 to load -> movups [rsp+16+16i], xmm(6+i), or the load (xmm_slot)
+xslot:  save r8, r9
+        addi r8, r1, 6                  ; x
+        li   r16, 4
+        shl  r9, r1, r16
+        addi r9, r9, 16                 ; d
+        li   r5, 0                      ; the bytes so far, r6 their bits
+        li   r6, 0
+        li   r16, 8
+        lt   r16, r8, r16
+        jnz  r16, xs_1
+        li   r5, 0x44
+        li   r6, 8
+xs_1:   li   r16, 0x110F                ; 0F 11 (store), 0F 10 (load)
+        li   r17, 8
+        shl  r17, r2, r17
+        sub  r16, r16, r17
+        shl  r16, r16, r6
+        or   r5, r5, r16
+        addi r6, r6, 16
+        li   r16, 7                     ; ModRM [rsp + disp8] 44 or [rsp + disp32] 84, with x; the SIB 24
+        and  r16, r8, r16
+        li   r17, 3
+        shl  r16, r16, r17
+        li   r17, 128
+        lt   r17, r9, r17
+        jz   r17, xs_far
+        addi r16, r16, 0x44
+        li   r17, 0x2400
+        or   r16, r16, r17
+        li   r17, 16
+        shl  r17, r9, r17
+        or   r16, r16, r17
+        shl  r16, r16, r6
+        or   r1, r5, r16
+        li   r16, 3
+        shr  r2, r6, r16
+        addi r2, r2, 3
+        call ebn
+        ret
+xs_far: addi r16, r16, 0x84
+        li   r17, 0x2400
+        or   r16, r16, r17
+        shl  r16, r16, r6
+        or   r1, r5, r16
+        li   r16, 3
+        shr  r2, r6, r16
+        addi r2, r2, 2
+        call ebn
+        mov  r1, r9
+        call e32
+        ret
+
+; ld_file: r1 a machine register, r2 a guest register -> mov reg, [rbx + 8 r].  st_file: mov [rbx + 8 r], reg
+ld_file: li  r3, 0x8B
+lf_go:  li   r16, 8
+        lt   r17, r1, r16
+        li   r16, 0x4C
+        jz   r17, lf_r
+        li   r16, 0x48
+lf_r:   li   r17, 8
+        shl  r18, r3, r17
+        or   r16, r16, r18
+        li   r17, 7
+        and  r18, r1, r17
+        li   r17, 3
+        shl  r18, r18, r17
+        addi r18, r18, 0x83
+        li   r17, 16
+        shl  r18, r18, r17
+        or   r16, r16, r18
+        li   r17, 27
+        shl  r18, r2, r17
+        or   r1, r16, r18
+        li   r2, 7
+        jmp  ebn
+st_file: li  r3, 0x89
+        jmp  lf_go
+
+; mov_rr: r1 dst, r2 src (machine registers) -> mov dst, src; nothing when they are one
+mov_rr: eq   r16, r1, r2
+        jnz  r16, mr_d
+        li   r16, 0x48
+        li   r17, 8
+        lt   r18, r2, r17
+        jnz  r18, mr_1
+        addi r16, r16, 4
+mr_1:   lt   r18, r1, r17
+        jnz  r18, mr_2
+        addi r16, r16, 1
+mr_2:   li   r17, 7
+        and  r18, r2, r17
+        li   r19, 3
+        shl  r18, r18, r19
+        and  r19, r1, r17
+        or   r18, r18, r19
+        addi r18, r18, 0xC0
+        li   r17, 16
+        shl  r18, r18, r17
+        li   r17, 0x8900
+        or   r16, r16, r17
+        or   r1, r16, r18
+        li   r2, 3
+        jmp  ebn
+mr_d:   ret
+
+; ldr: r1 a machine register, r2 a guest register -> it loaded, from its machine register in the loop or the file
+; (ld_to).  str: r1 a machine register, r2 a guest register -> stored there (st_from)
+ldr:    save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        mov  r1, r2
+        call ram
+        jz   r0, lr_f
+        addi r2, r0, -1
+        mov  r1, r8
+        call mov_rr
+        ret
+lr_f:   mov  r1, r9                     ; stage 13: a home is read there (movq dst, xmmX)
+        call rxa
+        jz   r0, lr_g
+        li   r1, 0x66
+        li   r2, 8
+        li   r3, 0x7E
+        addi r4, r0, -1
+        mov  r5, r8
+        call sse
+        ret
+lr_g:   mov  r1, r8
+        mov  r2, r9
+        call ld_file
+        ret
+str:    save r8, r9
+        mov  r8, r1
+        mov  r9, r2
+        mov  r1, r2
+        call ram
+        jz   r0, sr2_f
+        addi r1, r0, -1
+        mov  r2, r8
+        call mov_rr
+        ret
+sr2_f:  mov  r1, r8
+        mov  r2, r9
+        call st_file
+        mov  r1, r9                     ; stage 13: and then a home (movq xmmX, src)
+        call rxa
+        jz   r0, sr2_d
+        li   r1, 0x66
+        li   r2, 8
+        li   r3, 0x6E
+        addi r4, r0, -1
+        mov  r5, r8
+        call sse                        ; ctl:XNOSYNC
+sr2_d:  ret

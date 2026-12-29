@@ -1,0 +1,47 @@
+; hoisted narrow loads. r2 is written by alloc.arena, which ends a
+; region, so inside the loops it is never written: its four compares move to the
+; door (which demands only the access's own width), and each access is the
+; dynamic bound plus one sign-extending indexed mov.
+;
+; Stores the bytes 120..135 with stx.8, then sums the object as 16 sign-extended
+; bytes (128..135 read as -128..-121), as 8 int16 and as 4 int32.
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1
+    li r3, 0                ; byte index
+    li r4, 16
+    li r5, 120              ; value: 120..135
+wr8:
+    stx.8 r2, r5, r3
+    addi r5, r5, 1
+    addi r3, r3, 1
+    addi r4, r4, -1
+    jnz r4, wr8
+    li r3, 0
+    li r4, 16
+    li r6, 0
+rd8:
+    ldx.8 r7, r2, r3
+    add r6, r6, r7          ; 988 + (-996) = -8
+    addi r3, r3, 1
+    addi r4, r4, -1
+    jnz r4, rd8
+    li r3, 0
+    li r4, 8
+    li r8, 0
+rd16:
+    ldx.16 r9, r2, r3
+    add r8, r8, r9
+    addi r3, r3, 2
+    addi r4, r4, -1
+    jnz r4, rd16
+    li r3, 0
+    li r4, 4
+    li r10, 0
+rd32:
+    ldx.32 r11, r2, r3
+    add r10, r10, r11
+    addi r3, r3, 4
+    addi r4, r4, -1
+    jnz r4, rd32
+    halt

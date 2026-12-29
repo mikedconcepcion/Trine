@@ -1,0 +1,3 @@
+; a hex literal wider than 64 bits is still an error
+        ldc  r1, 0x10000000000000000
+        halt

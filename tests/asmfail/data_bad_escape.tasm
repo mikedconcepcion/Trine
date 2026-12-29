@@ -1,0 +1,4 @@
+;
+.data x
+        .ascii "\q"
+        halt

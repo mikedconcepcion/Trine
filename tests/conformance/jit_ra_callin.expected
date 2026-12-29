@@ -1,0 +1,6 @@
+trap 4 call-depth
+pc 7
+steps 2056
+r1 1025
+r2 5
+r3 25

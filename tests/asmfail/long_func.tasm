@@ -1,0 +1,6 @@
+; a name of 64 bytes, one more than the most. It must be refused, not
+; cut to 63 and taken for the label below.
+.func the_first_63_bytes_of_this_name_are_a_label_of_their_own_xxxxxxx
+        halt
+the_first_63_bytes_of_this_name_are_a_label_of_their_own_xxxxxx:
+        ret

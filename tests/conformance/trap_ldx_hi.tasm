@@ -1,0 +1,7 @@
+; 60 + 8 > 64: the access starts inside the span but does not fit in it
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 60
+    ldx.64 r4, r2, r3
+    halt

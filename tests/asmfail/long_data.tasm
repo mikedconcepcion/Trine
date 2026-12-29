@@ -1,0 +1,5 @@
+; a name of 64 bytes, one more than the most. It must be refused, not
+; kept as its first 63 bytes.
+.data a_data_item_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+.byte 1
+        halt

@@ -1,0 +1,5 @@
+; INT64_MIN / -1 has no representable result: a defined trap, not UB
+    ldc r1, -9223372036854775808
+    li  r2, -1
+    div r3, r1, r2
+    halt

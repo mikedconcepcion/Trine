@@ -1,0 +1,8 @@
+; an index of -1 is 2^64-1 unsigned. k + 2 wraps to 1, so a
+; one-compare bound would pass it; the two-compare bound traps it.
+.mem 4096
+    li   r1, 16
+    alloc.arena r2, r1
+    li   r3, -1
+    ldx.16 r4, r2, r3
+    halt

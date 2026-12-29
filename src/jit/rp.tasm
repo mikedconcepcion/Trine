@@ -1,0 +1,286 @@
+
+; of its words (t_rop) and nothing else in the region branches, calls or tails into it past its head (SRC holds each
+; pc's lowest and highest branch source; CT where a call or tail lands). Its map: rpmap. Each word that overwrites
+; some of its machine registers gets a view without them: rpview.
+; RAW (+2208, 512 bytes): +0 the benefits (a word a guest register)   +256, +320 the written and the read-only list
+;     (a byte each)   +384 how many words overwrite rcx, rdx, r8-r11, rbp and r12-r14 (a word each)   +400 used
+;     +408 written   +416 the pool (a byte each)   +432 its costs (a word each)   +480 the lists' lengths, +488
+;     their tops (a word each)   +512 each guest register's accesses, +768 its float ones (a word each; stage 13)
+raplan: save r8, r15
+        li   r1, 2200
+        sub  r2, r60, r59
+        li   r16, 2
+        shl  r2, r2, r16
+        mov  r8, r2
+        call czero
+        li   r1, 2232
+        mov  r2, r8
+        call czero
+        li   r16, 0
+        st.64 r62, r16, 2216
+        ld.64 r16, r62, 144             ; hoistable regions only
+        jz   r16, rp_x
+        li   r16, 0                     ; ctl:RAOFF
+        jnz  r16, rp_x
+        li   r1, 2224                   ; CT: where a call or tail of the region lands
+        sub  r2, r60, r59
+        call czero
+        mov  r8, r59
+rp_c:   lt   r16, r8, r60
+        jz   r16, rp_c2
+        mov  r1, r41
+        mov  r2, r8
+        call gets32
+        and  r16, r0, r39
+        li   r17, 5                     ; call
+        eq   r17, r16, r17
+        li   r18, 90                    ; tail 0x5A
+        eq   r18, r16, r18
+        or   r17, r17, r18
+        jz   r17, rp_cn
+        li   r16, 14
+        sar  r16, r0, r16
+        add  r2, r8, r16
+        lt   r16, r2, r59
+        jnz  r16, rp_cn
+        lt   r16, r2, r60
+        jz   r16, rp_cn
+        ld.64 r1, r62, 2224
+        sub  r2, r2, r59
+        li   r3, 1
+        call put8
+rp_cn:  addi r8, r8, 1
+        jmp  rp_c
+rp_c2:  mov  r8, r59                    ; t, each loop head
+rp_t:   lt   r16, r8, r60
+        jz   r16, rp_x
+        ld.64 r1, r62, 216
+        sub  r2, r8, r59
+        call get32
+        mov  r9, r0                     ; its end
+        jz   r9, rp_n
+        mov  r1, r8
+        mov  r2, r9
+        call rpscan
+        jz   r0, rp_n
+        mov  r1, r8
+        mov  r2, r9
+        call rpmap
+        jz   r0, rp_n                   ; nothing allocated: no loop
+        mov  r1, r8
+        mov  r2, r9
+        call rpview
+        mov  r11, r0                    ; its views
+        ld.64 r10, r62, 2216            ; each pc's loop
+        addi r10, r10, 1
+        mov  r13, r8
+rp_l:   lt   r16, r9, r13
+        jnz  r16, rp_m
+        ld.64 r1, r62, 2200
+        sub  r2, r13, r59
+        mov  r3, r10
+        call put32
+        addi r13, r13, 1
+        jmp  rp_l
+rp_m:   ld.64 r16, r62, 2216            ; the loop, then its views
+        add  r16, r16, r11
+        addi r16, r16, 1
+        st.64 r62, r16, 2216
+rp_n:   addi r8, r8, 1
+        jmp  rp_t
+rp_x:   ret
+
+; rpscan: r1 t, r2 its end -> r0 1 when the loop qualifies; then RAW holds its benefits, overwrite counts, used and
+; written
+rpscan: save r8, r15
+        mov  r8, r1
+        mov  r9, r2
+        ld.64 r20, r62, 2208            ; RAW's first 416 bytes cleared
+        li   r21, 0
+        ld.64 r22, r62, 1928
+        li   r23, 0
+        li   r19, 1024
+        copy r20, r22, r19
+        mov  r13, r8
+rs2_j:  lt   r16, r9, r13
+        jnz  r16, rs2_y
+        eq   r16, r13, r8
+        jnz  r16, rs2_w
+        ld.64 r1, r62, 216              ; holds a loop: not innermost
+        sub  r2, r13, r59
+        call get32
+        jnz  r0, rs2_n
+        ld.64 r1, r62, 2224             ; a call or tail lands past the head
+        sub  r2, r13, r59
+        call get8
+        jnz  r0, rs2_n
+        ld.64 r1, r62, 1960             ; a branch from outside lands past the head
+        sub  r2, r13, r59
+        call get64
+        jz   r0, rs2_w
+        and  r16, r0, r35
+        addi r16, r16, -1
+        lt   r17, r16, r8
+        jnz  r17, rs2_n
+        lt   r17, r9, r16
+        jnz  r17, rs2_n
+        li   r17, 32
+        shr  r16, r0, r17
+        addi r16, r16, -1
+        lt   r17, r16, r8
+        jnz  r17, rs2_n
+        lt   r17, r9, r16
+        jnz  r17, rs2_n
+rs2_w:  mov  r1, r13
+        call rpop
+        jz   r0, rs2_n                  ; an op an allocated loop may not hold
+        mov  r14, r1                    ; the word
+        mov  r15, r2                    ; its reads (bits 0-7) and writes (8-15)
+        mov  r10, r4                    ; its float uses
+        ld.64 r20, r62, 2208            ; each class it overwrites, counted
+        li   r17, 0
+rs2_o:  li   r16, 4
+        lt   r16, r17, r16
+        jz   r16, rs2_f0
+        shr  r16, r3, r17
+        li   r18, 1
+        and  r16, r16, r18
+        jz   r16, rs2_on
+        li   r18, 2
+        shl  r18, r17, r18
+        addi r18, r18, 384
+        ldx.32 r16, r20, r18
+        addi r16, r16, 1
+        stx.32 r20, r16, r18
+rs2_on: addi r17, r17, 1
+        jmp  rs2_o
+rs2_f0: li   r17, 0                     ; stage 13: each of A, B, C used as a float, counted (ra_fuse)
+rs2_f:  li   r16, 3
+        lt   r16, r17, r16
+        jz   r16, rs2_r
+        shr  r16, r10, r17
+        li   r18, 1
+        and  r16, r16, r18
+        jz   r16, rs2_fn
+        li   r18, 6
+        mul  r18, r17, r18
+        addi r18, r18, 8
+        shr  r16, r14, r18
+        li   r18, 63
+        and  r16, r16, r18
+        li   r18, 2
+        shl  r16, r16, r18
+        addi r16, r16, 768
+        ldx.32 r18, r20, r16
+        addi r18, r18, 1
+        stx.32 r20, r18, r16
+rs2_fn: addi r17, r17, 1
+        jmp  rs2_f
+rs2_r:  li   r12, 0                     ; the reads: A, A+1, B, B+1, C, C+1, C+2; then the writes: A, A+1, C
+rs2_rl: li   r16, 10
+        lt   r16, r12, r16
+        jz   r16, rs2_jn
+        ldd  r16, t_rpf
+        ldx.8 r17, r16, r12
+        and  r17, r17, r39              ; the bit in r15
+        shr  r16, r15, r17
+        li   r18, 1
+        and  r16, r16, r18
+        jz   r16, rs2_rn
+        ldd  r16, t_rps
+        ldx.8 r17, r16, r12             ; the field's shift, and +1/+2 in bits 6-7
+        and  r17, r17, r39
+        li   r18, 63
+        and  r18, r17, r18
+        shr  r16, r14, r18
+        li   r18, 63
+        and  r16, r16, r18
+        li   r18, 6
+        shr  r17, r17, r18
+        add  r16, r16, r17              ; the guest register
+        li   r1, 1
+        li   r17, 7
+        lt   r17, r12, r17
+        jnz  r17, rs2_u
+        li   r1, 2
+rs2_u:  mov  r2, r16
+        call rpu
+rs2_rn: addi r12, r12, 1
+        jmp  rs2_rl
+rs2_jn: addi r13, r13, 1
+        jmp  rs2_j
+rs2_y:  li   r0, 1
+        ret
+rs2_n:  li   r0, 0
+        ret
+
+; rpop: r1 a pc -> r0 1 when ra_op admits its word; r1 the word, r2 its reads (bits 0-6: A, A+1, B, B+1, C, C+1, C+2)
+; and writes (bits 8-10: A, A+1, C), r3 the classes it overwrites (bit 0 rcx, 1 rdx, 2 r8-r11, 3 rbp and r12-r14),
+; r4 the operands it uses as floats (bit 0 A, 1 B, 2 C)
+rpop:   mov  r2, r1
+        mov  r1, r41
+        call gets32
+        mov  r1, r0
+        and  r16, r1, r39
+        li   r17, 2
+        shl  r16, r16, r17
+        ldd  r17, t_rop
+        ldx.32 r18, r17, r16            ; the four bytes
+        li   r0, 1
+        and  r0, r18, r0
+        jz   r0, rpo_d
+        shr  r4, r18, r0
+        li   r16, 7
+        and  r4, r4, r16
+        li   r16, 8
+        shr  r2, r18, r16
+        ldc  r16, 0x7FF
+        and  r2, r2, r16
+        li   r16, 24
+        shr  r3, r18, r16
+        and  r3, r3, r39                ; the clobbers: low nibble, high when the reference has a slot
+        li   r16, 96
+        and  r16, r18, r16
+        jz   r16, rpo_c
+        li   r17, 8
+        li   r16, 32
+        and  r16, r18, r16
+        jnz  r16, rpo_s
+        li   r17, 14
+rpo_s:  shr  r16, r1, r17
+        li   r17, 63
+        and  r16, r16, r17
+        addi r16, r16, 256
+        ldx.8 r16, r62, r16
+        and  r16, r16, r39
+        jz   r16, rpo_c
+        li   r16, 4
+        shr  r3, r3, r16
+rpo_c:  li   r16, 15
+        and  r3, r3, r16
+rpo_d:  ret
+
+; rpu: r1 a weight (1 a read, 2 a write), r2 a guest register -> its benefit up, used; written when 2
+rpu:    ld.64 r19, r62, 2208
+        li   r17, 2
+        shl  r18, r2, r17
+        ldx.32 r20, r19, r18
+        add  r20, r20, r1
+        stx.32 r19, r20, r18
+        addi r18, r18, 512              ; stage 13: an access
+        ldx.32 r20, r19, r18
+        addi r20, r20, 1
+        stx.32 r19, r20, r18
+        li   r17, 1
+        shl  r17, r17, r2
+        ld.64 r18, r19, 400
+        or   r18, r18, r17
+        st.64 r19, r18, 400
+        li   r16, 2
+        ne   r16, r1, r16
+        jnz  r16, ru_d
+        ld.64 r18, r19, 408
+        or   r18, r18, r17
+        st.64 r19, r18, 408
+ru_d:   ret
+

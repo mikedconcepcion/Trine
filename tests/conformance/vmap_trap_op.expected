@@ -1,0 +1,6 @@
+trap 15 verb
+pc 8
+steps 9
+r5 2
+r6 8
+r7 1

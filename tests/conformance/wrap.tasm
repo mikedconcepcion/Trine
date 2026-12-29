@@ -1,0 +1,8 @@
+; signed overflow wraps; -INT64_MIN is INT64_MIN
+    ldc r1, 9223372036854775807
+    li  r2, 1
+    add r3, r1, r2
+    ldc r4, -9223372036854775808
+    neg r5, r4
+    mul r6, r4, r2
+    halt

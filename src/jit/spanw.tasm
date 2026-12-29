@@ -1,0 +1,586 @@
+; ---- stage 5: the span instructions that write, jit_span.c's emit_vsel and emit_vmap -----------------
+; span.tasm holds their handlers, the head, the VEX encoders and the reductions; these follow it.
+
+; vsel (emit_vsel): the source at width 8n; rA 0 counts only; else the destination at 4n, apart from the source
+vsel:   save r8, r11
+        li   r16, 0x7A
+        eq   r8, r24, r16               ; f
+        ld.64 r9, r62, 48
+        ldd  r1, t_sp1
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x03E2C148
+        li   r2, 4
+        call ebn
+        call srcref
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x840FC08548           ; test rax, rax; jz: the count only
+        li   r2, 5
+        call ebn
+        mov  r10, r44
+        li   r1, 0
+        call e32
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        ldc  r1, 0xEAD148               ; shr rdx, 1: 4n
+        li   r2, 3
+        call ebn
+        li   r1, 1
+        call copy_ref
+        ldc  r1, 0x73C83948510C8D49     ; lea rcx,[r9+2rdx]; cmp rax, rcx; jae
+        li   r2, 8
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        ldd  r1, t_vs1                  ; lea rcx,[rax+rdx]; cmp r9, rcx: apart, or verb-alias
+        li   r2, 0x83
+        li   r3, 16
+        call ec
+        mov  r1, r11
+        call patch8
+        ldc  r1, 0xE2D148               ; shl rdx, 1: 8n
+        li   r2, 3
+        call ebn
+        mov  r1, r8
+        li   r2, 1
+        mov  r3, r9
+        call vsel_loop
+        li   r1, 0xE9
+        call e8
+        mov  r11, r44
+        li   r1, 0
+        call e32
+        mov  r1, r10
+        mov  r2, r44
+        call poke_rel
+        mov  r1, r8
+        li   r2, 0
+        mov  r3, r9
+        call vsel_loop
+        mov  r1, r11
+        mov  r2, r44
+        call poke_rel
+        ret
+
+; vsel_loop: r1 f, r2 1 writes the indices (0 counts), r3 AVX2. The bounds rC+1, rC+2 pushed.
+vsel_loop: save r8, r14
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        ldd  r1, t_vl1
+        call ebi
+        ldc  r1, 0x838B4C               ; push hi, then lo: [rsp] lo, [rsp+8] hi
+        addi r2, r29, 2
+        call ld_to
+        li   r1, 0x5041
+        li   r2, 2
+        call ebn
+        ldc  r1, 0x838B4C
+        addi r2, r29, 1
+        call ld_to
+        li   r1, 0x5041
+        li   r2, 2
+        call ebn
+        jz   r10, vl_sc
+        ldd  r1, t_vl2                  ; ymm0 = lo, ymm1 = hi, broadcast
+        call ebi
+        li   r1, 0x959
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        call yop
+        ldd  r1, t_vl3
+        call ebi
+        li   r1, 0x959
+        li   r2, 1
+        li   r3, 0
+        li   r4, 1
+        call yop
+        jz   r8, vl_1
+        li   r1, 0x5EF                  ; ymm2 = 0
+        li   r2, 2
+        li   r3, 2
+        li   r4, 2
+        call yop
+vl_1:   mov  r11, r44                   ; a turn: lea r8, [r9+128]; cmp r8, rdx; ja: the tail
+        ldc  r1, 0x818D4D
+        li   r2, 3
+        call ebn
+        li   r1, 128
+        call e32
+        ldc  r1, 0x870FD03949
+        li   r2, 5
+        call ebn
+        mov  r12, r44
+        li   r1, 0
+        call e32
+        li   r13, 0
+vl_j:   li   r16, 5
+        shl  r14, r13, r16
+        li   r1, 0x66F                  ; vmovdqu ymm3, [r9+32j]
+        li   r2, 3
+        li   r3, 0
+        mov  r4, r14
+        call ymem
+        jz   r8, vl_2
+        li   r1, 0x937                  ; the key
+        li   r2, 4
+        li   r3, 2
+        li   r4, 3
+        call yop
+        li   r1, 0x573
+        li   r2, 2
+        li   r3, 4
+        li   r4, 4
+        call yop
+        li   r1, 1
+        call e8
+        li   r1, 0x5EF
+        li   r2, 3
+        li   r3, 3
+        li   r4, 4
+        call yop
+vl_2:   li   r1, 0x937                  ; lo > x, or x > hi: fails
+        li   r2, 4
+        li   r3, 0
+        li   r4, 3
+        call yop
+        li   r1, 0x937
+        li   r2, 5
+        li   r3, 3
+        li   r4, 1
+        call yop
+        li   r1, 0x5EB
+        li   r2, 4
+        li   r3, 4
+        li   r4, 5
+        call yop
+        jnz  r13, vl_3
+        ldc  r1, 0xCC507DE1C4           ; vmovmskpd ecx, ymm4
+        li   r2, 5
+        call ebn
+        jmp  vl_4
+vl_3:   ldc  r1, 0xC4507D61C4           ; vmovmskpd r8d, ymm4; shl r8d, 4j; or ecx, r8d
+        li   r2, 5
+        call ebn
+        ldc  r1, 0xE0C141
+        li   r2, 3
+        call ebn
+        li   r16, 2
+        shl  r1, r13, r16
+        call e8
+        ldc  r1, 0xC10944
+        li   r2, 3
+        call ebn
+vl_4:   addi r13, r13, 1
+        li   r16, 4
+        lt   r16, r13, r16
+        jnz  r16, vl_j
+        li   r1, 0xF181                 ; xor ecx, 0xFFFF: passes; jz: the next turn
+        li   r2, 2
+        call ebn
+        li   r1, 0xFFFF
+        call e32
+        li   r1, 0x74
+        call e8
+        mov  r13, r44
+        li   r1, 0
+        call e8
+        jz   r9, vl_pc
+        mov  r14, r44                   ; each passing index written
+        ldd  r1, t_vl4
+        call ebi
+        mov  r1, r14
+        call back8
+        jmp  vl_5
+vl_pc:  ldc  r1, 0xC2014DC1B80F44F3     ; popcnt r8d, ecx; add r10, r8
+        li   r2, 8
+        call ebn
+vl_5:   mov  r1, r13
+        call patch8
+        ldc  r1, 0xC18149               ; add r9, 128
+        li   r2, 3
+        call ebn
+        li   r1, 128
+        call e32
+        ldc  r1, 0xE910C38349           ; add r11, 16; jmp: the next turn
+        li   r2, 5
+        call ebn
+        sub  r1, r11, r44
+        addi r1, r1, -4
+        call e32
+        mov  r1, r12
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0x77F8C5               ; vzeroupper
+        li   r2, 3
+        call ebn
+vl_sc:  ldc  r1, 0x73D13949             ; the scalar loop: cmp r9, rdx; jae
+        li   r2, 4
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        mov  r12, r44
+        ldc  r1, 0x018B4D               ; mov r8, [r9]
+        li   r2, 3
+        call ebn
+        jz   r8, vl_6
+        ldd  r1, t_vl5
+        call ebi
+vl_6:   ldc  r1, 0x7C24043B4C           ; cmp r8, lo; jl: no
+        li   r2, 5
+        call ebn
+        mov  r13, r44
+        li   r1, 0
+        call e8
+        ldc  r1, 0x7F0824443B4C         ; cmp r8, hi; jg: no
+        li   r2, 6
+        call ebn
+        mov  r14, r44
+        li   r1, 0
+        call e8
+        jz   r9, vl_7
+        ldc  r1, 0x901C8946             ; mov [rax+r10*4], r11d
+        li   r2, 4
+        call ebn
+vl_7:   ldc  r1, 0xC2FF49               ; inc r10
+        li   r2, 3
+        call ebn
+        mov  r1, r13
+        call patch8
+        mov  r1, r14
+        call patch8
+        ldd  r1, t_vl6
+        call ebi
+        mov  r1, r12
+        call back8
+        mov  r1, r11
+        call patch8
+        ldd  r1, t_vl7                  ; add rsp, 16; rdx = 4 * the count
+        call ebi
+        ret
+
+; vmap (emit_vmap): AUX's byte 1 for vmap, 0 for vzip. op rC+1 checked (0..7, else verb); the source and the
+; destination; a partial overlap verb-alias; then one of eight loops, by op, each ending in a jump to the end (ST+64)
+vmap:   save r8, r12
+        ldx.8 r8, r57, r24
+        ld.64 r9, r62, 48
+        ldd  r1, t_sp1
+        li   r2, 0x86
+        li   r3, 9
+        call ec
+        ldc  r1, 0x838B4C
+        addi r2, r29, 1
+        call ld_to
+        ldc  r1, 0x07F88349             ; cmp r8, 7
+        li   r2, 4
+        call ebn
+        li   r1, 0x86
+        li   r2, 15                     ; verb
+        mov  r3, r26
+        mov  r4, r61
+        call check_or_trap
+        ldc  r1, 0x03E2C148
+        li   r2, 4
+        call ebn
+        call srcref
+        mov  r1, r27
+        call ld_a
+        ldc  r1, 0x9B8B4C
+        addi r2, r27, 1
+        call ld_to
+        li   r1, 1
+        call copy_ref
+        ldc  r1, 0x74C8394C             ; cmp rax, r9; je: in place
+        li   r2, 4
+        call ebn
+        mov  r10, r44
+        li   r1, 0
+        call e8
+        ldc  r1, 0x73C83948110C8D49     ; lea rcx, [r9+rdx]; cmp rax, rcx; jae
+        li   r2, 8
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        ldd  r1, t_vs1
+        li   r2, 0x83
+        li   r3, 16
+        call ec
+        mov  r1, r10
+        call patch8
+        mov  r1, r11
+        call patch8
+        ldd  r1, t_sp2
+        call ebi
+        jz   r8, vm_1
+        ldc  r1, 0x938B4C               ; r10 = x
+        addi r2, r29, 2
+        call ld_to
+vm_1:   ldc  r1, 0x838B4C               ; r8 = op
+        addi r2, r29, 1
+        call ld_to
+        ldd  r1, t_vm0                  ; push rdx; push rax; r11 = rax; rcx = the source's end
+        call ebi
+        li   r10, 0
+vm_o:   li   r16, 7
+        lt   r12, r10, r16
+        jz   r12, vm_2
+        ldc  r1, 0xF88349               ; cmp r8, o; jne
+        li   r2, 3
+        call ebn
+        mov  r1, r10
+        call e8
+        li   r1, 0x850F
+        li   r2, 2
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e32
+vm_2:   mov  r1, r10
+        mov  r2, r8
+        mov  r3, r9
+        call vew_loop
+        jz   r12, vm_3
+        li   r1, 0xE9
+        call e8
+        li   r16, 3
+        shl  r16, r10, r16
+        addi r16, r16, 64
+        stx.64 r62, r44, r16
+        li   r1, 0
+        call e32
+        mov  r1, r11
+        mov  r2, r44
+        call poke_rel
+vm_3:   addi r10, r10, 1
+        li   r16, 8
+        lt   r16, r10, r16
+        jnz  r16, vm_o
+        li   r10, 0
+vm_p:   li   r16, 3
+        shl  r16, r10, r16
+        addi r16, r16, 64
+        ldx.64 r1, r62, r16
+        mov  r2, r44
+        call poke_rel
+        addi r10, r10, 1
+        li   r16, 7
+        lt   r16, r10, r16
+        jnz  r16, vm_p
+        li   r1, 0x5A58                 ; pop rax; pop rdx
+        li   r2, 2
+        call ebn
+        ret
+
+; vew_loop: r1 op, r2 1 vmap (0 vzip), r3 AVX2. r9 the source, r11 the destination, rcx the source's end, r10 x.
+vew_loop: save r8, r14
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        jz   r10, vw_sc
+        li   r16, 2
+        eq   r16, r8, r16
+        jnz  r16, vw_sc                 ; AVX2 has no 64-bit multiply
+        jz   r9, vw_1
+        ldc  r1, 0xC26EF9C1C4           ; vmovq xmm0, r10; vpbroadcastq ymm0, xmm0
+        li   r2, 5
+        call ebn
+        li   r1, 0x959
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        call yop
+vw_1:   mov  r11, r44
+        ldd  r1, t_vm1                  ; lea r8, [r9+64]; cmp r8, rcx; ja: the rest
+        call ebi
+        mov  r12, r44
+        li   r1, 0
+        call e32
+        li   r13, 0
+vw_j:   li   r16, 5
+        shl  r14, r13, r16
+        li   r1, 0x66F                  ; vmovdqu ymm1+j, [r9+32j]
+        addi r2, r13, 1
+        li   r3, 0
+        mov  r4, r14
+        call ymem
+        jnz  r9, vw_2
+        li   r1, 0x6F                   ; vmovdqu ymm3+j, [r11+32j]
+        addi r2, r13, 3
+        mov  r3, r14
+        call ymov
+vw_2:   addi r3, r13, 1                 ; vmap: x the source's, y the broadcast
+        li   r4, 0
+        jnz  r9, vw_3
+        addi r3, r13, 3                 ; vzip: x the destination's, y the source's
+        addi r4, r13, 1
+vw_3:   mov  r1, r8
+        addi r2, r13, 3
+        call vew_avx
+        li   r1, 0x7F                   ; vmovdqu [r11+32j], ymm3+j
+        addi r2, r13, 3
+        mov  r3, r14
+        call ymov
+        addi r13, r13, 1
+        li   r16, 2
+        lt   r16, r13, r16
+        jnz  r16, vw_j
+        ldd  r1, t_vm2                  ; add r9, 64; add r11, 64; jmp
+        call ebi
+        sub  r1, r11, r44
+        addi r1, r1, -4
+        call e32
+        mov  r1, r12
+        mov  r2, r44
+        call poke_rel
+        ldc  r1, 0x77F8C5
+        li   r2, 3
+        call ebn
+vw_sc:  ldc  r1, 0x73C93949             ; cmp r9, rcx; jae
+        li   r2, 4
+        call ebn
+        mov  r11, r44
+        li   r1, 0
+        call e8
+        mov  r12, r44
+        ldc  r1, 0x018B4D               ; mov r8, [r9]
+        li   r2, 3
+        jnz  r9, vw_4
+        ldc  r1, 0x118B49038B4D         ; mov r8, [r11]; mov rdx, [r9]
+        li   r2, 6
+vw_4:   call ebn
+        mov  r1, r8
+        mov  r2, r9
+        call vew_scalar
+        ldd  r1, t_vm3                  ; mov [r11], r8; add r9, 8; add r11, 8; cmp r9, rcx; jb
+        call ebi
+        mov  r1, r12
+        call back8
+        mov  r1, r11
+        call patch8
+        ret
+
+; vew_avx: r1 op, r2 d, r3 x, r4 y: ymm d = x op y (min and max by a compare and a blend)
+vew_avx: save r8, r11
+        mov  r8, r1
+        mov  r9, r2
+        mov  r10, r3
+        mov  r11, r4
+        li   r16, 3
+        eq   r17, r8, r16
+        li   r16, 4
+        eq   r16, r8, r16
+        or   r16, r16, r17
+        jz   r16, va_alu
+        li   r1, 0x937                  ; vpcmpgtq ymm5, x, y
+        li   r2, 5
+        mov  r3, r10
+        mov  r4, r11
+        call yop
+        li   r1, 0xD4B                  ; vblendvpd d: min y where x > y, max x
+        mov  r2, r9
+        mov  r3, r10
+        mov  r4, r11
+        li   r16, 3
+        eq   r16, r8, r16
+        jnz  r16, va_1
+        mov  r3, r11
+        mov  r4, r10
+va_1:   call yop
+        li   r1, 0x50
+        call e8
+        ret
+va_alu: ldd  r16, t_valu
+        ldx.8 r1, r16, r8
+        and  r1, r1, r39
+        li   r16, 0x500
+        or   r1, r1, r16
+        mov  r2, r9
+        mov  r3, r10
+        mov  r4, r11
+        call yop
+        ret
+
+; vew_scalar: r1 op, r2 1 vmap: r8 = r8 op the other (r10 for vmap, rdx for vzip)
+vew_scalar: save r8, r10
+        mov  r8, r1
+        li   r9, 0x49                   ; r8 as r/m
+        li   r10, 0x4C                  ; r8 as reg
+        jz   r2, vs_1
+        li   r9, 0x4D
+        li   r10, 0x4D
+vs_1:   li   r16, 2
+        eq   r16, r8, r16
+        jz   r16, vs_2
+        ldc  r16, 0xC2AF0F00            ; imul r8, the other
+        or   r1, r10, r16
+        li   r2, 4
+        call ebn
+        ret
+vs_2:   li   r16, 3
+        eq   r17, r8, r16
+        li   r16, 4
+        eq   r16, r8, r16
+        or   r16, r16, r17
+        jz   r16, vs_3
+        ldc  r16, 0xD03900              ; cmp the other, r8; cmovg/cmovl r8, the other
+        or   r1, r9, r16
+        li   r2, 3
+        call ebn
+        ldc  r16, 0xC24C0F00
+        li   r17, 3
+        eq   r17, r8, r17
+        jz   r17, vs_4
+        ldc  r16, 0xC24F0F00
+vs_4:   or   r1, r10, r16
+        li   r2, 4
+        call ebn
+        ret
+vs_3:   ldd  r16, t_salu
+        ldx.8 r1, r16, r8
+        and  r1, r1, r39
+        li   r16, 8
+        shl  r1, r1, r16
+        or   r1, r1, r9
+        ldc  r16, 0xD00000
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        ret
+
+.data t_vs1                     ; lea rcx, [rax+rdx]; cmp r9, rcx
+.byte 0x48, 0x8D, 0x0C, 0x10, 0x49, 0x39, 0xC9
+.data t_vl1                     ; r8 = (8n + 56) / 64; add r15, r8; rdx = the end; r10 = r11 = 0
+.byte 0x49, 0x89, 0xD0, 0x49, 0x83, 0xC0, 0x38, 0x49, 0xC1, 0xE8, 0x06, 0x4D, 0x01, 0xC7, 0x49, 0x8D, 0x14, 0x11
+.byte 0x45, 0x31, 0xD2, 0x45, 0x31, 0xDB
+.data t_vl2                     ; mov rcx, [rsp]; vmovq xmm0, rcx
+.byte 0x48, 0x8B, 0x0C, 0x24, 0xC4, 0xE1, 0xF9, 0x6E, 0xC1
+.data t_vl3                     ; mov rcx, [rsp+8]; vmovq xmm1, rcx
+.byte 0x48, 0x8B, 0x4C, 0x24, 0x08, 0xC4, 0xE1, 0xF9, 0x6E, 0xC9
+.data t_vl4                     ; bsf r8, rcx; add r8, r11; mov [rax+r10*4], r8d; inc r10; rcx &= rcx - 1; jnz
+.byte 0x4C, 0x0F, 0xBC, 0xC1, 0x4D, 0x01, 0xD8, 0x46, 0x89, 0x04, 0x90, 0x49, 0xFF, 0xC2, 0x4C, 0x8D, 0x41, 0xFF
+.byte 0x4C, 0x21, 0xC1, 0x75
+.data t_vl5                     ; the key: r8 ^= (r8 sar 63) shr 1, through rcx
+.byte 0x4C, 0x89, 0xC1, 0x48, 0xC1, 0xF9, 0x3F, 0x48, 0xD1, 0xE9, 0x49, 0x31, 0xC8
+.data t_vl6                     ; inc r11; add r9, 8; cmp r9, rdx; jb
+.byte 0x49, 0xFF, 0xC3, 0x49, 0x83, 0xC1, 0x08, 0x49, 0x39, 0xD1, 0x72
+.data t_vl7                     ; add rsp, 16; mov rdx, r10; shl rdx, 2
+.byte 0x48, 0x83, 0xC4, 0x10, 0x4C, 0x89, 0xD2, 0x48, 0xC1, 0xE2, 0x02
+.data t_vm0                     ; push rdx; push rax; mov r11, rax; lea rcx, [r9+rdx]
+.byte 0x52, 0x50, 0x49, 0x89, 0xC3, 0x49, 0x8D, 0x0C, 0x11
+.data t_vm1                     ; lea r8, [r9+64]; cmp r8, rcx; ja (rel32 follows)
+.byte 0x4D, 0x8D, 0x41, 0x40, 0x49, 0x39, 0xC8, 0x0F, 0x87
+.data t_vm2                     ; add r9, 64; add r11, 64; jmp (rel32 follows)
+.byte 0x49, 0x83, 0xC1, 0x40, 0x49, 0x83, 0xC3, 0x40, 0xE9
+.data t_vm3                     ; mov [r11], r8; add r9, 8; add r11, 8; cmp r9, rcx; jb
+.byte 0x4D, 0x89, 0x03, 0x49, 0x83, 0xC1, 0x08, 0x49, 0x83, 0xC3, 0x08, 0x49, 0x39, 0xC9, 0x72
+.data t_valu                    ; vpaddq vpsubq . . . vpand vpor vpxor
+.byte 0xD4, 0xFB, 0x00, 0x00, 0x00, 0xDB, 0xEB, 0xEF
+.data t_salu                    ; add sub . . . and or xor, r/m64 and r64
+.byte 0x01, 0x29, 0x00, 0x00, 0x00, 0x21, 0x09, 0x31   ; ctl:VMAPALU

@@ -1,0 +1,24 @@
+; function pointers through the checked table: a dispatch loop
+; over three operations by index, @name for an index, and a tailx.
+.func add1
+.func dbl
+.func neg
+        li   r1, 5                 ; the argument
+        li   r20, 0                ; i
+        li   r21, 3
+loop:   mov  r22, r20              ; 0 add1, 1 dbl, 2 neg
+        callx r22                  ; 5 -> 6 -> 12 -> -12
+        addi r20, r20, 1
+        lt   r23, r20, r21
+        jnz  r23, loop
+        li   r22, @dbl             ; 1
+        call twice
+        halt
+twice:  callx r22                  ; -24
+        tailx r22                  ; -48, then dbl's ret returns to main
+add1:   addi r1, r1, 1
+        ret
+dbl:    add  r1, r1, r1
+        ret
+neg:    neg  r1, r1
+        ret

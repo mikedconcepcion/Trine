@@ -1,0 +1,218 @@
+; ---- stage 8: the re-guard (jit_plan.c's rgs and slv, jit_emit.c, jit_mem.c's store_check
+; and copy_check) ------------------------------------------------------------------------------------------------------
+; A written reference that qualify refuses is covered at every pc with no guard site (RGM, ST +2040). After a word
+; that writes a re-guarded slot's register, where a use can be reached, its guard runs again at the next pc. A store
+; through a reference without a slot no longer clears the slots: its bytes are checked against the headers of the
+; slots live there (covered at its pc and needed after it), and a hit leaves for the interpreter at the next pc. The C
+; keeps these as two lists, rgs and slv; here they are computed where the code is emitted, from WR, NEED and the cover.
+
+; rgslot: r1 a pc -> r0 1 + the re-guarded slot whose register the word there writes, 0 none.
+rgslot: save r8, r9
+        mov  r8, r1
+        ld.64 r1, r62, 1936
+        sub  r2, r8, r59
+        call get8
+        jz   r0, rs_d
+        addi r16, r0, -1                ; the register it writes
+        addi r17, r16, 256
+        ldx.8 r17, r62, r17             ; its slot + 1
+        li   r0, 0
+        jz   r17, rs_d
+        ld.64 r18, r62, 2040
+        shr  r18, r18, r16
+        li   r19, 1
+        and  r18, r18, r19
+        jz   r18, rs_d
+        mov  r9, r17
+        mov  r1, r8                     ; an end that writes a register: an allocation
+        call wd_at
+        li   r0, 0
+        li   r16, 8
+        and  r16, r1, r16
+        jnz  r16, rs_d
+        mov  r0, r9
+rs_d:   ret
+
+; slive: r1 a pc i -> r0 the slots a store at i through a reference without a slot must check: covered at i and
+; needed at i + 1 (none at the region's last word)
+slive:  save r8, r13
+        li   r13, 0
+        ld.64 r16, r62, 128
+        jz   r16, sl_d
+        mov  r8, r1
+        addi r9, r8, 1
+        lt   r16, r9, r60
+        jz   r16, sl_d
+        call gfacts                     ; r11: the cover at i
+        ld.64 r1, r62, 224
+        sub  r2, r9, r59
+        call get8
+        mov  r12, r0                    ; NEED at i + 1
+        li   r9, 0
+sl_k:   ld.64 r16, r62, 128
+        lt   r16, r9, r16
+        jz   r16, sl_d
+        shl  r16, r9, r38
+        addi r16, r16, 152
+        ldx.64 r16, r62, r16
+        shr  r16, r11, r16
+        shr  r17, r12, r9
+        and  r16, r16, r17
+        li   r17, 1
+        and  r16, r16, r17
+        shl  r16, r16, r9
+        or   r13, r13, r16
+        addi r9, r9, 1
+        jmp  sl_k
+sl_d:   mov  r0, r13
+        ret
+
+; regd: r1 a pc i, after its word -> when the word writes a re-guarded slot's register and a use of it can be
+; reached from i + 1: the block's steps so far, then that slot's guard at i + 1, against the slots established
+; there (covered, not sited there, needed)
+regd:   save r8, r15
+        ld.64 r16, r62, 128
+        jz   r16, rd_d
+        mov  r8, r1
+        addi r9, r8, 1
+        lt   r16, r9, r60
+        jz   r16, rd_d
+        call rgslot
+        jz   r0, rd_d                   ; ctl:RGWRITE
+        addi r13, r0, -1                ; k
+        mov  r1, r9
+        call gfacts                     ; r10 GS, r11 GC, r12 NEED at i + 1
+        shr  r16, r12, r13
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, rd_d
+        call racur                      ; stage 11: the loop written back first
+        mov  r1, r61
+        call add_steps
+        li   r61, 0
+        li   r14, 0                     ; the alias set
+        li   r15, 0
+rd_j:   ld.64 r16, r62, 128
+        lt   r16, r15, r16
+        jz   r16, rd_g
+        eq   r16, r15, r13
+        jnz  r16, rd_n
+        mov  r1, r15
+        mov  r2, r10
+        mov  r3, r11
+        mov  r4, r12
+        call sf
+        li   r16, 7
+        and  r16, r0, r16
+        li   r17, 6
+        ne   r16, r16, r17
+        jnz  r16, rd_n
+        li   r16, 1
+        shl  r16, r16, r15
+        or   r14, r14, r16
+rd_n:   addi r15, r15, 1
+        jmp  rd_j
+rd_g:   mov  r1, r13
+        mov  r2, r14
+        li   r16, 4
+        shr  r3, r12, r16
+        mov  r4, r9
+        call gset
+        call rarel                      ; and what the checks overwrote loaded back
+rd_d:   ret
+
+; scheck: r1 the width -> store_check: for each live slot k, lea rax,[r9+width+7]; sub rax, R12+k; cmp rax,
+; width+7; jae on, else leave at the next pc (a bail, code 0)
+scheck: save r8, r10
+        addi r8, r1, 7
+        mov  r1, r26
+        call slive
+        mov  r9, r0
+        li   r10, 0
+sc_l:   li   r16, 3
+        lt   r16, r10, r16
+        jz   r16, sc_d
+        shr  r16, r9, r10
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, sc_n
+        li   r16, 24
+        shl  r16, r8, r16
+        ldc  r1, 0x418D49
+        or   r1, r1, r16
+        li   r2, 4
+        call ebn
+        li   r16, 3
+        shl  r16, r10, r16
+        addi r16, r16, 0xE0
+        li   r17, 16
+        shl  r16, r16, r17
+        li   r1, 0x294C
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        mov  r16, r8                    ; ctl:SCHECK
+        li   r17, 24
+        shl  r16, r16, r17
+        ldc  r1, 0xF88348
+        or   r1, r1, r16
+        li   r2, 4
+        call ebn
+        li   r1, 0x83
+        li   r2, 0
+        addi r3, r26, 1
+        mov  r4, r61
+        call check_or_trap
+sc_n:   addi r10, r10, 1
+        jmp  sc_l
+sc_d:   ret
+
+; ccheck: r1 the live slots -> copy_check, after copy, vsel, vmap and vzip (rax the destination, rdx its bytes): for
+; each, lea r8,[rax+rdx+7]; sub r8, R12+k; lea rcx,[rdx+7]; cmp r8, rcx; jae on, else leave at the next pc
+ccheck: save r8, r9
+        mov  r8, r1
+        li   r9, 0
+cc_l:   li   r16, 3
+        lt   r16, r9, r16
+        jz   r16, cc_d
+        shr  r16, r8, r9
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, cc_n
+        ldc  r1, 0x0710448D4C
+        li   r2, 5
+        call ebn
+        li   r16, 3
+        shl  r16, r9, r16
+        addi r16, r16, 0xE0
+        li   r17, 16
+        shl  r16, r16, r17
+        li   r1, 0x294D
+        or   r1, r1, r16
+        li   r2, 3
+        call ebn
+        ldc  r1, 0x074A8D48
+        li   r2, 4
+        call ebn
+        ldc  r1, 0xC83949
+        li   r2, 3
+        call ebn
+        li   r1, 0x83
+        li   r2, 0
+        addi r3, r26, 1
+        mov  r4, r61
+        call check_or_trap
+cc_n:   addi r9, r9, 1
+        jmp  cc_l
+cc_d:   ret
+
+; kstw: r1 the width -> the store through r9, then store_check (st.N; st.64 and stx unhoisted).
+kstw:   call x9st
+        ldx.8 r30, r57, r24
+        mov  r1, r30
+        jmp  scheck
+; kcchk: copy_check after copy, vsel, vmap or vzip; with a slot or without, as kstw
+kcchk:  mov  r1, r26                    ; ctl:SLOTCHK
+        call slive
+        mov  r1, r0
+        jmp  ccheck

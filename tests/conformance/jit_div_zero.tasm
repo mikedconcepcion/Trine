@@ -1,0 +1,10 @@
+; `mod` by a divisor that reaches 0 inside a compiled loop traps div-by-zero at the mod's pc, with
+; the interpreter's step count (the trapping instruction counts). acc = 101 mod 5, 4, 3, 2, 1 = 1+1+2+1+0 = 5.
+.mem 4096
+        li   r1, 5               ; d counts down
+        li   r2, 101
+        li   r3, 0
+loop:   mod  r4, r2, r1          ; pc 3: d = 0 on the sixth pass
+        add  r3, r3, r4
+        addi r1, r1, -1
+        jmp  loop                ; 3 + 5 * 4 + 1 = 24 steps

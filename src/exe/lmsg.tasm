@@ -1,0 +1,311 @@
+; src/exe/lmsg.tasm: the loader's helpers: reading the image's bytes, copying them out, and building
+; src/image.c's messages, with its format strings. Joined after load.tasm; its registers are load.tasm's.
+
+; ---- reading IN ----
+; rd8: r1 a byte's position -> r0 the byte. Uses r16, r17.
+rd8:    li   r17, 15
+        shr  r16, r1, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r41, r16
+        li   r17, 32767
+        and  r17, r1, r17
+        ldx.8 r0, r16, r17
+        li   r17, 255
+        and  r0, r0, r17
+        ret
+; rd32: r1 a position -> r0 the 32-bit little-endian word there, zero-extended. Uses r16-r23.
+rd32:   li   r17, 32767
+        and  r18, r1, r17
+        li   r17, 32764
+        lt   r19, r17, r18
+        jnz  r19, r32_s
+        li   r17, 15
+        shr  r16, r1, r17
+        li   r17, 3
+        shl  r16, r16, r17
+        ldx.64 r16, r41, r16
+        ldx.32 r0, r16, r18
+        ldc  r17, 0xFFFFFFFF
+        and  r0, r0, r17
+        ret
+r32_s:  mov  r20, r1                    ; across a chunk's edge: a byte at a time
+        li   r21, 0
+        li   r22, 0
+r32_l:  add  r1, r20, r22
+        call rd8
+        li   r16, 3
+        shl  r16, r22, r16
+        shl  r0, r0, r16
+        or   r21, r21, r0
+        addi r22, r22, 1
+        li   r16, 4
+        lt   r17, r22, r16
+        jnz  r17, r32_l
+        mov  r0, r21
+        ret
+
+; cpy: r1 a directory, r2 a position in it, r3 a position in IN, r4 how many: IN's bytes copied there, a piece at a
+; time inside both chunks. Uses r16-r29.
+cpy:    mov  r24, r1
+        mov  r25, r2
+        mov  r26, r3
+        mov  r27, r4
+cp_lp:  jz   r27, cp_end
+        li   r16, 15
+        shr  r17, r25, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r20, r24, r17
+        li   r16, 32767
+        and  r21, r25, r16
+        li   r16, 15
+        shr  r17, r26, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r22, r41, r17
+        li   r16, 32767
+        and  r23, r26, r16
+        li   r16, 32768
+        sub  r28, r16, r21
+        sub  r29, r16, r23
+        lt   r17, r29, r28
+        jz   r17, cp_1
+        mov  r28, r29
+cp_1:   lt   r17, r27, r28
+        jz   r17, cp_2
+        mov  r28, r27
+cp_2:   copy r20, r22, r28
+        add  r25, r25, r28
+        add  r26, r26, r28
+        sub  r27, r27, r28
+        jmp  cp_lp
+cp_end: ret
+
+; ---- the message ----
+; fmt: r1 a format (a data item, as printf's: %u %llu %zu %d %lld %0Nx %s, %s an opcode's name), r2-r6 its
+; arguments in order: appended to MB.
+fmt:    save r8, r12
+        st.64 r40, r2, 0
+        st.64 r40, r3, 8
+        st.64 r40, r4, 16
+        st.64 r40, r5, 24
+        st.64 r40, r6, 32
+        mov  r8, r1
+        rlen r9, r1
+        li   r10, 0                     ; where in the format
+        li   r11, 0                     ; the next argument's place in LS
+fm_lp:  lt   r16, r10, r9
+        jz   r16, fm_end
+        ldx.8 r1, r8, r10
+        addi r10, r10, 1
+        li   r16, 37                    ; '%'
+        eq   r17, r1, r16
+        jnz  r17, fm_pc
+        call m_c
+        jmp  fm_lp
+fm_pc:  li   r12, 0                     ; the width
+        ldx.8 r1, r8, r10
+        li   r16, 48                    ; '0' and a digit
+        ne   r17, r1, r16
+        jnz  r17, fm_l
+        addi r10, r10, 1
+        ldx.8 r12, r8, r10
+        addi r12, r12, -48
+        addi r10, r10, 1
+fm_l:   ldx.8 r1, r8, r10               ; l, ll and z change nothing here
+        li   r16, 108
+        eq   r17, r1, r16
+        li   r16, 122
+        eq   r18, r1, r16
+        or   r17, r17, r18
+        jz   r17, fm_cv
+        addi r10, r10, 1
+        jmp  fm_l
+fm_cv:  addi r10, r10, 1
+        ldx.64 r2, r40, r11
+        addi r11, r11, 8
+        li   r16, 117                   ; 'u'
+        eq   r17, r1, r16
+        jnz  r17, fm_u
+        li   r16, 100                   ; 'd'
+        eq   r17, r1, r16
+        jnz  r17, fm_d
+        li   r16, 120                   ; 'x'
+        eq   r17, r1, r16
+        jnz  r17, fm_x
+        mov  r1, r2                     ; 's'
+        call m_op
+        jmp  fm_lp
+fm_u:   mov  r1, r2
+        call m_u
+        jmp  fm_lp
+fm_d:   mov  r1, r2
+        call m_d
+        jmp  fm_lp
+fm_x:   mov  r1, r2
+        mov  r2, r12
+        call m_x
+        jmp  fm_lp
+fm_end: ret
+
+; m_c: r1 a byte appended to MB (past 1,023 bytes, dropped). Uses r16, r17.
+m_c:    li   r16, 1023
+        leu  r17, r16, r44
+        jnz  r17, mc_r
+        stx.8 r43, r1, r44
+        addi r44, r44, 1
+mc_r:   ret
+; m_u: r1 in decimal (below 2^63). Uses r16-r23.
+m_u:    li   r20, 0
+        li   r21, 10
+mu_lp:  mod  r22, r1, r21
+        div  r1, r1, r21
+        addi r22, r22, 48
+        addi r23, r20, 40
+        stx.8 r40, r22, r23
+        addi r20, r20, 1
+        jnz  r1, mu_lp
+mu_out: addi r20, r20, -1               ; the digits, last made first
+        addi r23, r20, 40
+        ldx.8 r1, r40, r23
+        call m_c
+        jnz  r20, mu_out
+        ret
+; m_d: r1 in decimal, signed. Uses r16-r24.
+m_d:    li   r16, 0
+        lt   r17, r1, r16
+        jz   r17, m_u
+        mov  r24, r1
+        li   r1, 45
+        call m_c
+        neg  r1, r24
+        jmp  m_u
+; m_x: r1 in lowercase hexadecimal, r2 digits at least. Uses r16-r23.
+m_x:    li   r20, 0
+        li   r21, 15
+mx_lp:  and  r22, r1, r21
+        li   r16, 10
+        lt   r17, r22, r16
+        addi r22, r22, 48
+        jnz  r17, mx_s
+        addi r22, r22, 39
+mx_s:   addi r23, r20, 40
+        stx.8 r40, r22, r23
+        addi r20, r20, 1
+        li   r16, 4
+        shr  r1, r1, r16
+        jnz  r1, mx_lp
+mx_pd:  lt   r17, r20, r2
+        jz   r17, mu_out
+        addi r23, r20, 40
+        li   r22, 48
+        stx.8 r40, r22, r23
+        addi r20, r20, 1
+        jmp  mx_pd
+; m_op: r1 an opcode: its name. Uses r16, r17, r24, r25.
+m_op:   ldd  r24, x_opo
+        add  r16, r1, r1
+        ldx.16 r25, r24, r16
+        li   r16, 65535
+        and  r25, r25, r16
+        ldd  r24, x_opn
+mo_lp:  ldx.8 r1, r24, r25
+        jz   r1, mo_end
+        call m_c
+        addi r25, r25, 1
+        jmp  mo_lp
+mo_end: ret
+
+; ---- src/image.c's messages, as its format strings ----
+.data f_trunc
+.ascii "truncated: %zu bytes, header needs %d"
+.data f_magic
+.ascii "bad magic %08x (want TRN0)"
+.data f_version
+.ascii "version %u, this build speaks %d"
+.data f_flags
+.ascii "unknown flag bits %04x"
+.data f_secs
+.ascii "sections: %u bytes, outside [8,%u]"
+.data f_rsvd
+.ascii "reserved header word is %08x, must be 0"
+.data f_mem
+.ascii "memory %u outside [64,%u]"
+.data f_mem8
+.ascii "memory %u must be a multiple of 8"
+.data f_empty
+.ascii "empty code section"
+.data f_code
+.ascii "code %u words exceeds %u"
+.data f_consts
+.ascii "consts %u exceeds %u"
+.data f_items
+.ascii "data items %u exceed %u"
+.data f_funcs
+.ascii "function table %u exceeds %u"
+.data f_data
+.ascii "data %u bytes exceeds %u"
+.data f_dataitems
+.ascii "data: %u items but %u bytes"
+.data f_size
+.ascii "size mismatch: header declares %llu, got %zu"
+.data f_entry
+.ascii "entry %u outside code (%u words)"
+.data f_func
+.ascii "function %u at word %u, outside code (%u words)"
+.data f_item
+.ascii "data item %u is %u bytes, outside 1..%u"
+.data f_total
+.ascii "data items total %llu bytes, header says %u"
+.data f_pool
+.ascii "data needs %llu bytes of memory, image has %u"
+.data f_unassigned
+.ascii "word %u: unassigned opcode %02x"
+.data f_float
+.ascii "word %u: %s needs floating point, which this engine was built without (build.sh float)"
+.data f_reserved
+.ascii "word %u: %s has non-zero reserved bits (%08x)"
+.data f_target
+.ascii "word %u: %s target %lld outside code (%u words)"
+.data f_save
+.ascii "word %u: save r%u, r%u is an empty range"
+.data f_copy
+.ascii "word %u: copy r%u, r%u names a pair past r63"
+.data f_pair2
+.ascii "word %u: %s r%u, r%u names a pair past r63"
+.data f_four
+.ascii "word %u: %s r%u, r%u, r%u names four registers past r63"
+.data f_triple
+.ascii "word %u: %s r%u, r%u, r%u names a pair or a triple past r63"
+.data f_dot
+.ascii "word %u: %s r%u, r%u, r%u names a pair past r63"
+.data f_ldd
+.ascii "word %u: ldd index %u outside data (%u items)"
+.data f_ldc
+.ascii "word %u: ldc index %u outside pool (%u consts)"
+.data f_sechdr
+.ascii "section header truncated"
+.data f_seclen
+.ascii "section %08x: %u bytes, %u remain"
+.data f_second
+.ascii "a second EXPORTS section"
+.data f_required
+.ascii "required section %08x unknown"
+.data f_xcount
+.ascii "EXPORTS: bad count"
+.data f_xname
+.ascii "EXPORTS: name %u is %u bytes"
+.data f_xbyte
+.ascii "EXPORTS: name %u has byte %02x"
+.data f_xcode
+.ascii "EXPORTS: name %u outside code"
+.data f_xleft
+.ascii "EXPORTS: %u bytes left over"
+.data f_xtwice
+.ascii "EXPORTS: '"
+.data f_xtwice2
+.ascii "' is named twice"
+; each form's bits (src/ops.c's trine_form_mask), by src/trine_int.h's F_ enum
+.data t_fmask
+.i32 -1, 255, 67108863, 1048575, 16383, -1, -1, -1, -16129, -1, -1, -16129, -1

@@ -1,0 +1,14 @@
+; a hex literal is a 64-bit pattern: 0x8000000000000000 and above
+; are the negative values. Decimal stays signed (see asmfail/dec_over).
+.data pat
+        .i64 0xFFFFFFFFFFFFFFFE           ; -2, through the data directive
+label_alone:
+        ldc  r1, 0xcbf29ce484222325       ; FNV-1a 64 offset basis
+        ldc  r2, 0xFFFFFFFFFFFFFFFF       ; -1
+        ldc  r3, 0x8000000000000000       ; INT64_MIN
+        ldc  r4, 0x7FFFFFFFFFFFFFFF
+        li   r5, 0x1FFFF                  ; 131071, li's top
+        ldd  r6, pat
+        ld.64 r7, r6, 0                   ; -2
+        li   r6, 0                        ; clear the reference
+        halt

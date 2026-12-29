@@ -1,0 +1,195 @@
+; ---- the image (asm.c's trine_assemble, after pass 2; IMAGE.md) ----------------------------------------------
+; Streamed to standard output: the header, the code, the constants, the function table, the items' sizes, the
+; items' bytes, then the EXPORTS section if there are .exports. Small fields are staged in TMP.
+
+write_image:
+        save r8, r12
+        li   r8, 0                      ; the section's bytes
+        ld.64 r9, r45, 32               ; .exports
+        jz   r9, wi_hdr
+        li   r8, 12
+        li   r10, 0
+wi_sz:  lt   r16, r10, r9
+        jz   r16, wi_hdr
+        ld.64 r1, r45, 40
+        li   r16, 4
+        shl  r2, r10, r16
+        call ca_at
+        ldx.64 r16, r0, r1
+        ld.8 r16, r16, 16
+        add  r8, r8, r16
+        addi r8, r8, 8
+        addi r10, r10, 1
+        jmp  wi_sz
+wi_hdr: li   r16, 0
+        st.64 r45, r16, 104
+        ldc  r1, 0x304E5254             ; "TRN0"
+        call ob32
+        ldc  r1, 0x00010004             ; version 4, flags 1: sections follow
+        jnz  r8, wi_fl
+        li   r1, 4
+wi_fl:  call ob32
+        mov  r1, r44
+        call ob32
+        mov  r1, r57
+        call ob32
+        mov  r1, r59
+        call ob32
+        ld.64 r1, r45, 96
+        call ob32
+        ld.64 r1, r45, 48
+        call ob32
+        mov  r1, r61
+        call ob32
+        ld.64 r1, r45, 16
+        call ob32
+        mov  r1, r8
+        call ob32
+        call ob_flush
+        mov  r1, r50
+        li   r16, 2
+        shl  r2, r44, r16
+        call wr_chunks                  ; the code
+        mov  r1, r56
+        shl  r2, r57, r38
+        call wr_chunks                  ; the constants
+        ld.64 r9, r45, 16               ; the function table: each .func's address
+        ld.64 r11, r45, 24
+        li   r10, 0
+wi_fn:  lt   r16, r10, r9
+        jz   r16, wi_it
+        mov  r1, r11
+        li   r16, 4
+        shl  r2, r10, r16
+        call ca_at
+        addi r16, r1, 8
+        ldx.32 r1, r0, r16
+        call ob32
+        addi r10, r10, 1
+        jmp  wi_fn
+wi_it:  li   r10, 0                     ; each item's size
+wi_il:  lt   r16, r10, r61
+        jz   r16, wi_dat
+        mov  r1, r60
+        li   r16, 4
+        shl  r2, r10, r16
+        call ca_at
+        addi r16, r1, 8
+        ldx.32 r1, r0, r16
+        call ob32
+        addi r10, r10, 1
+        jmp  wi_il
+wi_dat: call ob_flush
+        mov  r1, r58
+        mov  r2, r59
+        call wr_chunks                  ; the items' bytes
+        jz   r8, wi_ret
+        li   r1, 1                      ; EXPORTS: kind, size, count, then each: address, length, name
+        call ob32
+        addi r1, r8, -8
+        call ob32
+        ld.64 r9, r45, 32
+        mov  r1, r9
+        call ob32
+        li   r10, 0
+wi_ex:  lt   r16, r10, r9
+        jz   r16, wi_end
+        ld.64 r1, r45, 40
+        li   r16, 4
+        shl  r2, r10, r16
+        call ca_at
+        mov  r11, r0
+        mov  r12, r1
+        addi r16, r12, 8
+        ldx.32 r1, r11, r16
+        call ob32
+        ldx.64 r16, r11, r12
+        ld.8 r1, r16, 16
+        call ob32
+        ldx.64 r1, r11, r12
+        li   r2, 18
+        ld.8 r3, r1, 16
+        call obytes
+        addi r10, r10, 1
+        jmp  wi_ex
+wi_end: call ob_flush
+wi_ret: ret
+
+; ob32: r1's low 32 bits, little-endian, staged in TMP. Uses r16-r19 (and wr's).
+ob32:   ld.64 r16, r45, 88
+        ld.64 r17, r45, 104
+        ldc  r18, 32764
+        lt   r19, r18, r17
+        jz   r19, ob_put
+        mov  r19, r1
+        call ob_flush
+        mov  r1, r19
+        ld.64 r16, r45, 88
+        li   r17, 0
+ob_put: stx.32 r16, r1, r17
+        addi r17, r17, 4
+        st.64 r45, r17, 104
+        ret
+
+; obytes: r1 an object, r2 an offset, r3 n (at most 63) staged in TMP.
+obytes: ld.64 r24, r45, 88
+        ld.64 r25, r45, 104
+        add  r16, r25, r3
+        ldc  r17, 32768
+        lt   r18, r17, r16
+        jz   r18, obb_c
+        mov  r26, r1
+        mov  r27, r2
+        mov  r28, r3
+        call ob_flush
+        mov  r1, r26
+        mov  r2, r27
+        mov  r3, r28
+        ld.64 r24, r45, 88
+        li   r25, 0
+obb_c:  mov  r26, r1
+        mov  r27, r2
+        copy r24, r26, r3
+        add  r25, r25, r3
+        st.64 r45, r25, 104
+        ret
+
+; ob_flush: what TMP holds, written.
+ob_flush:
+        ld.64 r1, r45, 88
+        ld.64 r2, r45, 104
+        li   r16, 0
+        st.64 r45, r16, 104
+        jz   r2, obf_r
+        jmp  wr
+obf_r:  ret
+
+; wr_chunks: r1 a directory, r2 bytes: its chunks, in order, written.
+wr_chunks:
+        save r8, r10
+        mov  r8, r1
+        mov  r9, r2
+        li   r10, 0
+wc_lp:  jz   r9, wc_ret
+        ldx.64 r1, r8, r10
+        ldc  r2, 32768
+        lt   r16, r9, r2
+        jz   r16, wc_w
+        mov  r2, r9
+wc_w:   sub  r9, r9, r2
+        call wr
+        addi r10, r10, 8
+        jmp  wc_lp
+wc_ret: ret
+
+; wr: r1 an object, r2 bytes of it to standard output (WRITE). Uses r16-r17.
+wr:     mov  r17, r2
+        mov  r3, r2
+        mov  r2, r1
+        li   r1, 1
+        host 2
+        ne   r16, r0, r17
+        jnz  r16, wr_bad
+        ret
+wr_bad: ldd  r1, m_cantw
+        jmp  e_p

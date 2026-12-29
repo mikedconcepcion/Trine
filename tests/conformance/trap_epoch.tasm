@@ -1,0 +1,7 @@
+; use after reset — O(1) invalidation of every arena object at once
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    reset
+    ld.64 r3, r2, 0
+    halt

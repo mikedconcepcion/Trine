@@ -1,0 +1,78 @@
+; TV_SCAN over a PACKED column — `acc` names the element width, not i64.
+;
+; A scan is memory-bound, so element width is the dominant term: the same
+; column as i16 streams a quarter of the lines. This checks the part that must
+; be true for that to be worth anything — a narrow column answers EXACTLY what
+; the same values as i64 would.
+;
+; Eight i16 values in 16 bytes, threshold 0:
+;
+;     100, -5, 300, -20000, 7, 32767, -1, 12
+;
+;   above 0:  100, 300, 7, 32767, 12   ->  count 5, sum 33186
+;              (100+300+7+32767+12; checked independently, not by eye —
+;               the first draft of this comment said 33246 and was wrong)
+;
+; NEGATIVES ARE THE POINT. -5, -20000 and -1 must sign-extend to i64 before the
+; comparison. A kernel that loaded them as UNSIGNED would see 65531, 45536 and
+; 65535 — all above the threshold — and report count 8, sum 209788. So the data
+; discriminates a sign-extension bug rather than merely exercising the path.
+;
+; 32767 is included deliberately: it is INT16_MAX, so a width confusion that
+; read two bytes as one, or shifted wrongly, cannot land on the right answer.
+.mem 65536
+.entry main
+main:
+    li  r1, 16
+    alloc.arena r2, r1              ; one chunk, 8 x i16
+    li  r3, 8
+    alloc.arena r4, r3              ; chunk vector: one reference
+    li  r5, 16
+    alloc.arena r6, r5              ; destination: count, sum
+
+    li  r9, 100
+    st.16 r2, r9, 0
+    li  r9, -5
+    st.16 r2, r9, 2
+    li  r9, 300
+    st.16 r2, r9, 4
+    li  r9, -20000
+    st.16 r2, r9, 6
+    li  r9, 7
+    st.16 r2, r9, 8
+    li  r9, 32767
+    st.16 r2, r9, 10
+    li  r9, -1
+    st.16 r2, r9, 12
+    li  r9, 12
+    st.16 r2, r9, 14
+
+    st.64 r4, r2, 0
+
+    li  r10, 64
+    alloc.arena r11, r10
+    li  r12, 3
+    st.16 r11, r12, 0               ; kind = TV_SCAN
+    li  r12, 4
+    st.16 r11, r12, 2               ; acc  = TA_I16  <- packed column width
+    li  r12, 8
+    st.32 r11, r12, 4               ; quantity = 8 rows
+    st.64 r11, r6, 8                ; REF0 = destination
+    st.64 r11, r4, 16               ; REF1 = chunk vector
+    li  r12, 0
+    st.64 r11, r12, 32              ; P0 = threshold 0
+    li  r12, 1
+    st.64 r11, r12, 40              ; P1 = nchunk
+    li  r12, 8
+    st.64 r11, r12, 48              ; P2 = rows
+
+    vop r11
+
+    ld.64 r20, r6, 0                ; count -> 5
+    ld.64 r21, r6, 8                ; sum   -> 33246
+
+    li  r2, 0
+    li  r4, 0
+    li  r6, 0
+    li  r11, 0
+    halt

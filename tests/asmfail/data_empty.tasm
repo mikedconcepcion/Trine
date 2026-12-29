@@ -1,0 +1,5 @@
+;
+.data x
+.data y
+        .ascii "a"
+        halt

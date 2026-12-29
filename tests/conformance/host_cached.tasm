@@ -1,0 +1,24 @@
+;;flags --replies 3,1,4,1,5,9,2,6
+; requests in a loop that reads and writes through a cached reference: each resume comes back in
+; through the door after the host, whose guards check the reference again, and the inner loop's registers are
+; loaded there. Each reply is added to all 8 words, so every word ends at 3+1+4+1+5+9+2+6 = 31.
+; Steps: 5 before the loop, 8 requests x (host, li, 8 x 6 in the inner loop, addi, jnz) = 8 x 52, 3 after: 424.
+.mem 4096
+        jmp  go
+go:     li   r9, 64
+        alloc.arena r10, r9        ; 8 words, cached across both loops
+        li   r6, 64
+        li   r1, 8                 ; requests
+outer:  host 5                     ; pc 5: r0 = the next reply
+        li   r2, 0                 ; byte offset
+inner:  ldx.64 r4, r10, r2
+        add  r4, r4, r0
+        stx.64 r10, r4, r2
+        addi r2, r2, 8
+        lt   r5, r2, r6
+        jnz  r5, inner
+        addi r1, r1, -1
+        jnz  r1, outer
+        ld.64 r7, r10, 0
+        ld.64 r8, r10, 56
+        halt

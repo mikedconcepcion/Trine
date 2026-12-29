@@ -1,0 +1,8 @@
+; a freshly allocated descriptor is all zeros, and kind 0 is deliberately
+; invalid — so a zeroed descriptor is refused rather than silently doing an
+; "empty" operation
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    vop r2
+    halt

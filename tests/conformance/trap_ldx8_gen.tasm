@@ -1,0 +1,8 @@
+; a narrow load through a freed pool object's stale reference
+.mem 4096
+    li   r1, 16
+    alloc.pool r2, r1
+    free r2
+    li   r3, 0
+    ldx.8 r4, r2, r3
+    halt

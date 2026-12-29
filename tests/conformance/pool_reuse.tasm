@@ -1,0 +1,105 @@
+; free A, C, B (one class) and allocate three: they come back oldest first, A, C, B, generation
+; 2, payloads zeroed (the free-list link included); again, generation 3. A block of another class is untouched.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 40
+        alloc.pool r2, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 5
+f1:
+        stx.64 r2, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f1
+        alloc.pool r3, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 5
+f2:
+        stx.64 r3, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f2
+        alloc.pool r4, r1
+        li   r10, -1
+        li   r9, 0
+        li   r8, 5
+f3:
+        stx.64 r4, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f3
+        li   r1, 100
+        alloc.pool r5, r1
+        li   r10, 77
+        li   r9, 0
+        li   r8, 12
+f4:
+        stx.64 r5, r10, r9
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, f4
+        li   r1, 40
+        free r2
+        free r4
+        free r3
+        alloc.pool r12, r1
+        alloc.pool r13, r1
+        alloc.pool r14, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 5
+        li   r15, 0
+h5:
+        ldx.64 r10, r12, r9
+        mul  r15, r15, r11
+        add  r15, r15, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 5
+        li   r16, 0
+h6:
+        ldx.64 r10, r13, r9
+        mul  r16, r16, r11
+        add  r16, r16, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h6
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 5
+        li   r17, 0
+h7:
+        ldx.64 r10, r14, r9
+        mul  r17, r17, r11
+        add  r17, r17, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h7
+        free r12
+        free r13
+        free r14
+        alloc.pool r18, r1
+        alloc.pool r19, r1
+        alloc.pool r20, r1
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 12
+        li   r21, 0
+h8:
+        ldx.64 r10, r5, r9
+        mul  r21, r21, r11
+        add  r21, r21, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h8
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        li   r5, 0
+        halt

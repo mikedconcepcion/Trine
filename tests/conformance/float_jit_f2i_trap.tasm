@@ -1,0 +1,18 @@
+;;needs float
+; f2i at the edge of i64, compiled: x = -2^63 + 6144, less 2048 a pass. The fourth pass is
+; -2^63 exactly, which converts (cvttsd2si's answer there is also its 'invalid' pattern); the fifth is
+; -2^63 - 2048, which traps float-domain, counted. Written by float_jit.gen.py.
+.mem 4096
+.entry main
+main:
+    ldc r1, -4332462841530417158
+    ldc r3, 4656722014701092864
+    li r2, 0
+    li r9, 10
+loop:
+    f2i r5, r1
+    fsub r1, r1, r3
+    addi r2, r2, 1
+    lt r6, r2, r9
+    jnz r6, loop
+    halt

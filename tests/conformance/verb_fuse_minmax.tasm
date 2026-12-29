@@ -1,0 +1,118 @@
+; FUSE's MIN and MAX terminals, signed 64-bit order.
+;
+;   a = [5, INT64_MIN, -7, INT64_MAX, 3, -2]      b = [1, 0, 1, 0, 1, 1]
+;
+;   MIN a, every row (the terminal alone)          -> count 6, INT64_MIN
+;   MAX a, every row                               -> count 6, INT64_MAX
+;   MIN a WHERE b > 0   (rows 0, 2, 4, 5)          -> count 4, -7
+;   MAX a WHERE b > 0                              -> count 4, 5
+;   MIN a WHERE b > 5   (no row)                   -> count 0, INT64_MAX (the order's end)
+;   MAX a WHERE b > 5                              -> count 0, INT64_MIN
+;
+; The extremes sit in the rows the filter removes, so a kernel that ignored the mask answers INT64_MIN and
+; INT64_MAX where -7 and 5 are expected; an empty result that reported 0 would print nothing for r29 and r31.
+; References are cleared before the halt so the result does not depend on arena layout.
+.mem 65536
+.entry main
+main:
+    li  r1, 48
+    alloc.arena r2, r1              ; column a, one chunk of 6 rows
+    alloc.arena r3, r1              ; column b
+    li  r4, 16
+    alloc.arena r5, r4              ; column vector [a0, b0], column-major
+    alloc.arena r6, r4              ; destination: count, value
+    alloc.arena r12, r4             ; one stage: the terminal alone
+    li  r7, 32
+    alloc.arena r8, r7              ; two stages: b > imm, then the terminal
+    li  r10, 64
+    alloc.arena r11, r10            ; the descriptor
+
+    li  r9, 5
+    st.64 r2, r9, 0
+    ldc r9, -9223372036854775808
+    st.64 r2, r9, 8
+    li  r9, -7
+    st.64 r2, r9, 16
+    ldc r9, 9223372036854775807
+    st.64 r2, r9, 24
+    li  r9, 3
+    st.64 r2, r9, 32
+    li  r9, -2
+    st.64 r2, r9, 40
+    li  r9, 1
+    st.64 r3, r9, 0
+    st.64 r3, r9, 16
+    st.64 r3, r9, 32
+    st.64 r3, r9, 40
+    st.64 r5, r2, 0
+    st.64 r5, r3, 8
+
+    li  r13, 1                      ; the terminal alone
+    li  r14, 14                     ; FS_MIN
+    li  r15, 0
+    call fz
+    mov r20, r16
+    mov r21, r17
+    li  r14, 15                     ; FS_MAX
+    call fz
+    mov r22, r16
+    mov r23, r17
+    li  r13, 2                      ; b > 0, then the terminal
+    li  r14, 14
+    call fz
+    mov r24, r16
+    mov r25, r17
+    li  r14, 15
+    call fz
+    mov r26, r16
+    mov r27, r17
+    li  r15, 5                      ; b > 5: no row survives
+    li  r14, 14
+    call fz
+    mov r28, r16
+    mov r29, r17
+    li  r14, 15
+    call fz
+    mov r30, r16
+    mov r31, r17
+
+    li  r2, 0
+    li  r3, 0
+    li  r5, 0
+    li  r6, 0
+    li  r8, 0
+    li  r11, 0
+    li  r12, 0
+    halt
+
+; r13 nstage (1 or 2), r14 the terminal, r15 the filter's imm; returns r16 count, r17 value
+fz:
+    li  r9, 1
+    st.16 r8, r9, 0                 ; stage 0: FS_AND_GT, col 1, imm r15
+    st.16 r8, r9, 2
+    st.64 r8, r15, 8
+    st.16 r8, r14, 16               ; stage 1: the terminal, col 0
+    st.16 r12, r14, 0               ; the terminal alone, col 0
+    li  r9, 7
+    st.16 r11, r9, 0                ; kind = TV_FUSE
+    li  r9, 2
+    st.16 r11, r9, 2                ; acc = TA_I64
+    li  r9, 6
+    st.32 r11, r9, 4                ; quantity = 6 rows x max(filters, 1) = 6
+    st.64 r11, r6, 8                ; REF0
+    st.64 r11, r5, 16               ; REF1
+    st.64 r11, r8, 24               ; REF2 = two stages ...
+    li  r9, 1
+    eq  r9, r13, r9
+    jz  r9, fz_n
+    st.64 r11, r12, 24              ; ... or the terminal alone
+fz_n:
+    st.64 r11, r13, 32              ; P0 = nstage
+    li  r9, 1
+    st.64 r11, r9, 40               ; P1 = nchunk
+    li  r9, 6
+    st.64 r11, r9, 48               ; P2 = rows
+    vop r11
+    ld.64 r16, r6, 0
+    ld.64 r17, r6, 8
+    ret

@@ -1,0 +1,4 @@
+trap 2 div-by-zero
+pc 2
+steps 3
+r1 10

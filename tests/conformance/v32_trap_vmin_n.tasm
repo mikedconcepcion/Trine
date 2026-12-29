@@ -1,0 +1,15 @@
+; vmin.i32 of 16,384 elements traps span (9) before a reference is looked at.
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, 0
+        li   r5, 16384
+        li   r6, -1
+        li   r7, 1
+        vmin.i32 r1, r3, r5
+        halt
+.data s
+        .zero 16
+.data d
+        .zero 32

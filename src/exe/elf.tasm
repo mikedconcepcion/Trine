@@ -1,0 +1,111 @@
+; src/exe/elf.tasm: the Linux file of a Trine executable, a static ELF64 for x86-64 at 0x140000000,
+; joined before bmain.tasm with pe.tasm, whose layout it keeps: bpe branches here when the target is Linux. The file
+; mirrors the image, each part at its RVA (the headers' page, .rdata at 0x1000, .text, then .data's first 16,896
+; bytes, the rest zero-filled by the kernel), so each PT_LOAD's offset is its address less the base. The imports'
+; import bytes at the start of .rdata stay zero. No section headers. Registers as pe.tasm.
+
+; belf: the file's places, the headers, the parts (pe.tasm's), then written.
+belf:   li   r16, 0
+        st.64 r15, r16, 176             ; .rdata at its RVA
+        ld.64 r10, r15, 24
+        st.64 r15, r10, 80              ; .text at its RVA
+        ld.64 r11, r15, 40
+        st.64 r15, r11, 88              ; .data at its RVA
+        li   r12, 16896
+        st.64 r15, r12, 96
+        add  r13, r11, r12
+        st.64 r15, r13, 104
+        mov  r1, r13
+        call ch_new
+        mov  r41, r0
+        call ehdr
+        call pr_v
+        call ptext
+        mov  r14, r33
+        call pctx
+        mov  r14, r34
+        call pctx
+        jmp  pout
+
+; ehdr: the ELF header, then four program headers: .rdata (with the headers' page) read-only, .text read and
+; execute, .data read and write, and the stack not executable.
+ehdr:   li   r42, 0
+        ldc  r1, 0x00010102464C457F     ; 0x7F "ELF", 64-bit, little-endian, version 1, System V
+        li   r2, 8
+        call ob
+        li   r1, 0
+        li   r2, 8
+        call ob
+        ldc  r1, 0x00000001003E0002     ; an executable, x86-64, version 1
+        li   r2, 8
+        call ob
+        ld.64 r1, r15, 24               ; the entry: .text's start
+        ldc  r16, 0x140000000
+        add  r1, r1, r16
+        li   r2, 8
+        call ob
+        li   r1, 64                     ; the program headers at 64; no section headers
+        li   r2, 8
+        call ob
+        li   r1, 0
+        li   r2, 12                     ; and no flags
+        call ob
+        ldc  r1, 0x0040000400380040     ; 64-byte header, 56-byte program headers, 4 of them, 64-byte sections
+        li   r2, 8
+        call ob
+        li   r1, 0                      ; no sections, no names
+        li   r2, 4
+        call ob
+        ldc  r13, 0x140000000
+        ldc  r8, 0x400000001            ; PT_LOAD, read
+        li   r9, 0
+        mov  r10, r13
+        ld.64 r11, r15, 16
+        li   r16, 4096
+        add  r11, r11, r16
+        mov  r12, r11
+        call eph
+        ldc  r8, 0x500000001            ; PT_LOAD, read and execute
+        ld.64 r9, r15, 24
+        add  r10, r9, r13
+        ld.64 r11, r15, 32
+        mov  r12, r11
+        call eph
+        ldc  r8, 0x600000001            ; PT_LOAD, read and write
+        ld.64 r9, r15, 40
+        add  r10, r9, r13
+        li   r11, 16896
+        ld.64 r12, r15, 48
+        call eph
+        ldc  r8, 0x66474E551            ; PT_GNU_STACK, read and write
+        li   r9, 0
+        li   r10, 0
+        li   r11, 0
+        li   r12, 0
+        li   r16, 16
+        jmp  eph_a
+; eph: a program header: r8 its type and flags, r9 its place in the file, r10 its address, r11 its bytes in the
+; file, r12 in memory; aligned to a page (eph_a: to r16).
+eph:    li   r16, 4096
+eph_a:  mov  r14, r16
+        mov  r1, r8
+        li   r2, 8
+        call ob
+        mov  r1, r9
+        li   r2, 8
+        call ob
+        mov  r1, r10
+        li   r2, 8
+        call ob
+        mov  r1, r10
+        li   r2, 8
+        call ob
+        mov  r1, r11
+        li   r2, 8
+        call ob
+        mov  r1, r12
+        li   r2, 8
+        call ob
+        mov  r1, r14
+        li   r2, 8
+        jmp  ob

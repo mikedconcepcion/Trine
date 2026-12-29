@@ -1,0 +1,10 @@
+; a size of 0 traps alloc (12), after one good allocation; the destination keeps its value.
+.mem 4096
+        jmp  go
+go:
+        li   r1, 24
+        alloc.arena r12, r1
+        li   r13, 77
+        li   r1, 0
+        alloc.arena r13, r1
+        halt

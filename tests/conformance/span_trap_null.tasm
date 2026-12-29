@@ -1,0 +1,9 @@
+; a span reduction of 0 elements from the null reference still checks it: span (9).
+.mem 4096
+        jmp  go
+go:     li   r10, 0
+        li   r11, 0
+        li   r12, 0
+        li   r20, 77
+        vsum.i64 r20, r10, r12          ; pc 5
+        halt

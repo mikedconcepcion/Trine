@@ -1,0 +1,5 @@
+; callx with an index equal to the table size traps func.
+.func f
+        li   r1, 1
+        callx r1                   ; pc 1: one entry, index 1
+f:      ret

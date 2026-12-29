@@ -1,0 +1,4 @@
+trap 4 call-depth
+pc 1
+steps 10002
+r1 5001

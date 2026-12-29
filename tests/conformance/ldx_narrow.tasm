@@ -1,0 +1,29 @@
+; narrow dynamic loads: little-endian, sign-extended, unaligned,
+; and the last valid index for each width (len - W).
+.mem 4096
+    li   r1, 16
+    alloc.arena r2, r1
+    ldc  r3, 1234606373209746175     ; 0x112233F48899AAFF
+    li   r4, 0
+    stx.64 r2, r3, r4                ; bytes 0..7  = FF AA 99 88 F4 33 22 11
+    ldc  r17, 72623859790382856      ; 0x0102030405060708
+    li   r18, 8
+    stx.64 r2, r17, r18              ; bytes 8..15 = 08 07 06 05 04 03 02 01
+    ldx.8  r5, r2, r4                ; k=0  FF          -> -1
+    li   r6, 7
+    ldx.8  r7, r2, r6                ; k=7  11          -> 17
+    ldx.16 r8, r2, r4                ; k=0  FF AA       -> -21761
+    li   r9, 3
+    ldx.16 r10, r2, r9               ; k=3  88 F4       -> -2936       (unaligned)
+    li   r11, 1
+    ldx.32 r12, r2, r11              ; k=1  AA 99 88 F4 -> -192374358  (unaligned)
+    li   r13, 4
+    ldx.32 r14, r2, r13              ; k=4  F4 33 22 11 -> 287454196
+    li   r15, 12
+    ldx.32 r16, r2, r15              ; k=12 = len-4: 04 03 02 01 -> 16909060
+    li   r19, 14
+    ldx.16 r20, r2, r19              ; k=14 = len-2: 02 01 -> 258
+    li   r21, 15
+    ldx.8  r22, r2, r21              ; k=15 = len-1: 01 -> 1
+    li   r2, 0                       ; drop the reference: the dump stays layout-free
+    halt

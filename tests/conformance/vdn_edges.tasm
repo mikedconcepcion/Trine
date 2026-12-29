@@ -1,0 +1,280 @@
+;;needs float
+; vdot2n.f32x16 at the edges. r32: 2 rows of 18 from an object of exactly their bytes, y of exactly its
+; own, a destination of exactly 32. r33: no rows, every offset at its object's end: nothing is written.
+; r34: no rows, the destination named over the rows themselves: no bytes, so no overlap. r35: 3 rows of no
+; elements: six +0 are written. r36: one row as its own y: the two sums are the same. r37: y the second of
+; 3 rows. r38-r41: in one object w, rows at bytes 32-63 and the destination at 0-31, then at 64-95; y at
+; 32-47 with the destination at 16-31, then at 48-63: they touch and do not overlap. r42, r43: the
+; operands at r60 (its four end at r63), then the destination at r60.
+.mem 8192
+        jmp  go
+go:
+        ldd  r1, e
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 18
+        li   r23, 2
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 4
+        li   r32, 0
+h1:
+        ldx.64 r10, r1, r9
+        mul  r32, r32, r11
+        add  r32, r32, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h1
+        ldd  r1, d
+        li   r2, 64
+        ldd  r3, x
+        li   r4, 144
+        ldd  r20, y
+        li   r21, 72
+        li   r22, 0
+        li   r23, 0
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r33, 0
+h2:
+        ldx.64 r10, r1, r9
+        mul  r33, r33, r11
+        add  r33, r33, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h2
+        ldd  r1, x
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        li   r22, 18
+        li   r23, 0
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 18
+        li   r34, 0
+h3:
+        ldx.64 r10, r1, r9
+        mul  r34, r34, r11
+        add  r34, r34, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h3
+        ldd  r1, d
+        li   r2, 8
+        ldd  r3, x
+        li   r4, 144
+        ldd  r20, y
+        li   r21, 72
+        li   r22, 0
+        li   r23, 3
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r35, 0
+h4:
+        ldx.64 r10, r1, r9
+        mul  r35, r35, r11
+        add  r35, r35, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 8
+        ldd  r20, x
+        li   r21, 8
+        li   r22, 17
+        li   r23, 1
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r36, 0
+h5:
+        ldx.64 r10, r1, r9
+        mul  r36, r36, r11
+        add  r36, r36, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, x
+        li   r21, 48
+        li   r22, 12
+        li   r23, 3
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r37, 0
+h6:
+        ldx.64 r10, r1, r9
+        mul  r37, r37, r11
+        add  r37, r37, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h6
+        ldd  r1, w
+        li   r2, 0
+        ldd  r3, w
+        li   r4, 32
+        ldd  r20, z
+        li   r21, 0
+        li   r22, 4
+        li   r23, 2
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 12
+        li   r38, 0
+h7:
+        ldx.64 r10, r1, r9
+        mul  r38, r38, r11
+        add  r38, r38, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h7
+        ldd  r1, w
+        li   r2, 64
+        ldd  r3, w
+        li   r4, 32
+        ldd  r20, z
+        li   r21, 0
+        li   r22, 4
+        li   r23, 2
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 12
+        li   r39, 0
+h8:
+        ldx.64 r10, r1, r9
+        mul  r39, r39, r11
+        add  r39, r39, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h8
+        ldd  r1, w
+        li   r2, 16
+        ldd  r3, z
+        li   r4, 0
+        ldd  r20, w
+        li   r21, 32
+        li   r22, 4
+        li   r23, 1
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 12
+        li   r40, 0
+h9:
+        ldx.64 r10, r1, r9
+        mul  r40, r40, r11
+        add  r40, r40, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h9
+        ldd  r1, w
+        li   r2, 48
+        ldd  r3, z
+        li   r4, 0
+        ldd  r20, w
+        li   r21, 32
+        li   r22, 4
+        li   r23, 1
+        vdot2n.f32x16 r1, r3, r20
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 12
+        li   r41, 0
+h10:
+        ldx.64 r10, r1, r9
+        mul  r41, r41, r11
+        add  r41, r41, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h10
+        ldd  r56, d
+        li   r57, 0
+        ldd  r58, x
+        li   r59, 4
+        ldd  r60, y
+        li   r61, 4
+        li   r62, 17
+        li   r63, 2
+        vdot2n.f32x16 r56, r58, r60
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r42, 0
+h11:
+        ldx.64 r10, r56, r9
+        mul  r42, r42, r11
+        add  r42, r42, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h11
+        ldd  r60, d
+        li   r61, 16
+        ldd  r58, x
+        li   r59, 0
+        ldd  r50, y
+        li   r51, 0
+        li   r52, 16
+        li   r53, 2
+        vdot2n.f32x16 r60, r58, r50
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 8
+        li   r43, 0
+h12:
+        ldx.64 r10, r60, r9
+        mul  r43, r43, r11
+        add  r43, r43, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h12
+        li   r1, 0
+        li   r3, 0
+        li   r20, 0
+        li   r50, 0
+        li   r56, 0
+        li   r58, 0
+        li   r60, 0
+        halt
+.data x
+        .i64 4815817659041260469, -5235840285525802416, -4338693897457705560, -4011484100909069259
+        .i64 -4598167438246483930, -4869858780033149362, -4182819990759517501, -4356769617345593954
+        .i64 4232408104897207189, -5327130034495656783, 4332852430566320738, 3943533320357059310
+        .i64 3965437443150891436, 4376885783668774982, -4230342491927597399, 5133631602346682480
+        .i64 4134816985896091135, -4228826512363920813
+.data y
+        .i64 4130361852928917829, 4494000743619754483, -5064119512980099262, -5061950827166424415
+        .i64 -5157310609714498468, -4087454369452543805, -4969117222252848025, 4743695468735402066
+        .i64 5021784097558731877
+.data e
+        .i64 6510615555426900570, 6510615555426900570, 6510615555426900570, 6510615555426900570
+.data d
+        .i64 6510615555426900570, 6510615555426900570, 6510615555426900570, 6510615555426900570
+        .i64 6510615555426900570, 6510615555426900570, 6510615555426900570, 6510615555426900570
+.data w
+        .i64 3917156442182782796, -4004095749952644955, -4052645420429324302, 4839218743052152704
+        .i64 -4459094032635450932, 3972531002424667539, -3930769306869470128, -3959451963735394576
+        .i64 5248797620001045193, 4788201146073616534, 4443541457786117315, -5236861796397911135
+.data z
+        .i64 -4260733512939934477, 4159217549958146817, 5118062726075923634, -4160113295529746787

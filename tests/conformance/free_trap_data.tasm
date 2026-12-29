@@ -1,0 +1,13 @@
+; freeing a data item traps free (14), after a good allocation and free.
+.mem 4096
+.data tbl
+        .i64 5
+        .i64 6
+        jmp  go
+go:
+        li   r1, 40
+        alloc.pool r20, r1
+        free r20
+        ldd  r12, tbl
+        free r12
+        halt

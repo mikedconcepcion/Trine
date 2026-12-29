@@ -1,0 +1,16 @@
+; a call inside an allocated loop that finds the call stack full. `rec` calls itself from inside its
+; loop, so each level enters the loop and calls again; at depth 1,024 the call leaves for the interpreter, which
+; traps call-depth at it. The loop's values were written back before the call: r1 counts the passes (1,024) and
+; r2 their running sum.
+.mem 4096
+        li   r1, 0
+        li   r2, 0
+        call rec
+        halt
+rec:    li   r3, 2
+rl:     addi r1, r1, 1
+        add  r2, r2, r1
+        call rec
+        addi r3, r3, -1
+        jnz  r3, rl
+        ret

@@ -1,0 +1,28 @@
+; slice compiled, inside a register-allocated loop: X (64 bytes, X[k] = k + 1) limited to every length n
+; from 0 to 64, each slice's length read back with rlen and its last byte, X[n - 1] = n, read through it. The sum:
+; 2,080 of lengths and 2,080 of bytes, 4,160. n = 64, the whole length, must not trap.
+; Steps: 4, the fill 64 x 5, 3, the pass for n = 0 (7) and 64 passes of 10, the halt: 975.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; pc 1: X, offset 8
+        li   r3, 0               ; k
+        li   r7, 64
+fill:   addi r4, r3, 1           ; pc 4
+        stx.8 r2, r4, r3         ; X[k] = k + 1
+        addi r3, r3, 1
+        lt   r12, r3, r7
+        jnz  r12, fill           ; pc 8
+        li   r5, 0               ; n
+        li   r6, 0               ; acc
+        li   r7, 65
+loop:   slice r8, r2, r5         ; pc 12
+        rlen r9, r8
+        add  r6, r6, r9
+        jz   r5, skip            ; n = 0: no byte to read
+        addi r10, r5, -1
+        ldx.8 r11, r8, r10       ; pc 17: the slice's last byte
+        add  r6, r6, r11
+skip:   addi r5, r5, 1           ; pc 19
+        lt   r12, r5, r7
+        jnz  r12, loop           ; pc 21
+        halt                     ; pc 22

@@ -1,0 +1,11 @@
+; a span reduction through an arena reference taken before `reset` traps epoch (11).
+.mem 4096
+        jmp  go
+go:     li   r1, 16
+        alloc.arena r10, r1             ; offset 8
+        reset
+        li   r11, 0
+        li   r12, 2
+        li   r20, 77
+        vmax.f64 r20, r10, r12          ; pc 7
+        halt

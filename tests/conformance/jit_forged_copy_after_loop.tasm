@@ -1,0 +1,24 @@
+; as jit_forged_narrow_after_loop, the write a copy through the re-pointed r2: 8 zero bytes of r5 over r4's
+; header.
+.mem 65536
+li r1, 16
+alloc.pool r4, r1           ; payload 65520, header 65512
+li r1, 64
+alloc.pool r5, r1           ; payload 65448
+st.64 r4, r1, 0
+mov r2, r5
+li r3, 4
+loop:
+ld.64 r8, r2, 0             ; r2 owns a slot, r4 another
+ld.64 r8, r2, 8
+ld.64 r10, r4, 0
+addi r3, r3, -1
+jnz r3, loop
+ldc r2, 281818574159784     ; r2 re-pointed: offset 65448, length 80, generation 1 (r5 widened by 16)
+li r3, 64                   ; the destination's offset: 65512
+mov r6, r5
+li r7, 0
+li r14, 8                   ; n
+copy r2, r6, r14            ; writes 0 over r4's header
+ld.64 r11, r4, 0            ; trap gen
+halt

@@ -1,0 +1,384 @@
+; ---- stage 7: the rest of plan_region, and which slots each place checks (jit_emit.c) -------------------
+; plan.tasm says ST's fields. rank: uses weighted 16^depth (depth the loops around the use, counted to 4), bit
+; 62 for a reference stored through. storerule.
+
+; rank: each candidate's rank (hoistable regions only).
+rank:   save r8, r12
+        li   r8, 0
+rk_l:   ld.64 r16, r62, 1984
+        lt   r16, r8, r16
+        jz   r16, rk_2
+        ld.64 r1, r62, 1976
+        mov  r2, r8
+        call get32
+        mov  r9, r0
+        ld.64 r1, r62, 216
+        sub  r2, r9, r59
+        call get32
+        sub  r10, r0, r59
+        addi r10, r10, 1
+        ld.64 r1, r62, 240
+        sub  r2, r9, r59
+        call gets32
+        addi r3, r0, 1
+        ld.64 r1, r62, 240
+        sub  r2, r9, r59
+        call put32
+        ld.64 r1, r62, 240
+        mov  r2, r10
+        call gets32
+        addi r3, r0, -1
+        ld.64 r1, r62, 240
+        mov  r2, r10
+        call put32
+        addi r8, r8, 1
+        jmp  rk_l
+rk_2:   li   r10, 0                     ; the depth, read up to r11
+        mov  r11, r59
+        li   r8, 0
+rk2_l:  ld.64 r16, r62, 1952
+        lt   r16, r8, r16
+        jz   r16, rk_d
+        ld.64 r1, r62, 1944
+        mov  r2, r8
+        call get32
+        mov  r9, r0
+        li   r16, 7
+        shr  r12, r9, r16               ; the access's pc
+rk_dd:  lt   r16, r12, r11
+        jnz  r16, rk_u
+        ld.64 r1, r62, 240
+        sub  r2, r11, r59
+        call gets32
+        add  r10, r10, r0
+        addi r11, r11, 1
+        jmp  rk_dd
+rk_u:   li   r16, 63
+        and  r16, r9, r16               ; its reference
+        li   r17, 2
+        shl  r17, r16, r17
+        addi r17, r17, 384
+        ldx.32 r17, r62, r17
+        jz   r17, rk2_n                 ; not cacheable
+        shl  r12, r16, r38
+        addi r12, r12, 1408
+        mov  r17, r10
+        li   r16, 4
+        lt   r18, r17, r16
+        jnz  r18, rk_w
+        li   r17, 4
+rk_w:   li   r16, 2
+        shl  r17, r17, r16
+        li   r16, 1
+        shl  r16, r16, r17
+        ldx.64 r17, r62, r12
+        add  r17, r17, r16
+        li   r16, 64
+        and  r16, r9, r16
+        jnz  r16, rk_s
+        ldc  r16, 0x4000000000000000    ; stored through: first
+        or   r17, r17, r16
+rk_s:   stx.64 r62, r17, r12
+rk2_n:  addi r8, r8, 1
+        jmp  rk2_l
+rk_d:   ret
+
+storerule: save r8, r8
+        li   r8, 0
+sr_l:   ld.64 r16, r62, 128
+        jz   r16, sr_d
+        ld.64 r16, r62, 2000
+        lt   r16, r8, r16
+        jz   r16, sr_d
+        ld.64 r1, r62, 1992
+        mov  r2, r8
+        call get8
+        mov  r16, r0
+        addi r17, r16, 256
+        ldx.8 r17, r62, r17
+        jz   r17, sr_n
+        addi r17, r17, -1
+        li   r18, 1
+        shl  r18, r18, r17
+        ld.64 r19, r62, 136
+        or   r19, r19, r18
+        st.64 r62, r19, 136
+sr_n:   addi r8, r8, 1
+        jmp  sr_l
+sr_d:   ret
+
+; needwalk: NEED at each pc: bit k, a use of slot k can be reached from there before an end; bit 4 + k, a hoisted
+; store through it can. Stage 8: past a word that writes a re-guarded slot's register, both bits start again.
+; what does not change between passes is gathered once, into NW (8 bytes a pc from LO): bits 0-6 the word's
+; own uses, bits 8-15 what passes to it from the next pc's NEED (0 past an end, after a jmp or at the region's last
+; word), bits 32-63 its branch target in the region - LO + 1 (0 none). A pass then reads one entry a pc and keeps the
+; next pc's NEED in a register.
+needwalk: save r8, r15
+        ld.64 r16, r62, 128
+        jz   r16, nw_d
+        mov  r8, r59
+nw_g:   lt   r16, r8, r60
+        jz   r16, nw_p
+        mov  r1, r8
+        call wd_at
+        mov  r9, r0
+        mov  r10, r1
+        and  r1, r9, r39
+        call opg
+        mov  r11, r0
+        li   r12, 0                     ; the uses
+        li   r13, 0                     ; k
+nw_k:   ld.64 r16, r62, 128
+        lt   r16, r13, r16
+        jz   r16, nw_f
+        shl  r17, r13, r38
+        addi r17, r17, 152
+        ldx.64 r14, r62, r17            ; the slot's register
+        li   r16, 8
+        shr  r16, r9, r16
+        li   r17, 63
+        and  r16, r16, r17              ; A
+        li   r17, 14
+        shr  r17, r9, r17
+        li   r18, 63
+        and  r17, r17, r18              ; B
+        li   r18, 4                     ; uses_ref: a load's B, a store's A, copy's either
+        shr  r18, r11, r18
+        li   r19, 1
+        and  r18, r18, r19
+        eq   r19, r17, r14
+        and  r18, r18, r19
+        li   r19, 5
+        shr  r19, r11, r19
+        li   r20, 1
+        and  r19, r19, r20
+        eq   r20, r16, r14
+        and  r19, r19, r20
+        or   r18, r18, r19
+        shl  r18, r18, r13
+        or   r12, r12, r18
+        li   r18, 4                     ; a hoisted store through it
+        shr  r18, r10, r18
+        li   r19, 1
+        and  r18, r18, r19
+        eq   r19, r16, r14
+        and  r18, r18, r19
+        addi r19, r13, 4
+        shl  r18, r18, r19
+        or   r12, r12, r18
+        addi r13, r13, 1
+        jmp  nw_k
+nw_f:   li   r13, 0                     ; what passes from the next pc
+        li   r14, 0                     ; the target
+        li   r16, 8                     ; past an end, a door checks again
+        and  r16, r10, r16
+        jnz  r16, nw_s
+        and  r16, r9, r39
+        li   r17, 2
+        eq   r16, r16, r17              ; jmp: no fall-through
+        jnz  r16, nw_t
+        addi r16, r8, 1
+        lt   r16, r16, r60
+        jz   r16, nw_t
+        mov  r13, r39
+        mov  r1, r8
+        call rgslot
+        jz   r0, nw_t                   ; ctl:RGKILL
+        addi r16, r0, -1
+        li   r17, 0x11
+        shl  r17, r17, r16
+        xor  r13, r13, r17
+nw_t:   li   r16, 4
+        and  r16, r10, r16
+        jz   r16, nw_s
+        li   r16, 14
+        sar  r16, r9, r16
+        add  r2, r8, r16
+        lt   r16, r2, r59
+        jnz  r16, nw_s
+        lt   r16, r2, r60
+        jz   r16, nw_s
+        sub  r14, r2, r59
+        addi r14, r14, 1
+nw_s:   li   r16, 32
+        shl  r14, r14, r16
+        li   r16, 8
+        shl  r13, r13, r16
+        or   r14, r14, r13
+        or   r3, r14, r12
+        ld.64 r1, r62, 2048
+        sub  r2, r8, r59
+        call put64
+        addi r8, r8, 1
+        jmp  nw_g
+nw_p:   li   r15, 0                     ; a pass: changed
+        li   r11, 0                     ; the next pc's NEED
+        mov  r8, r60
+nw_l:   le   r16, r8, r59
+        jnz  r16, nw_e
+        addi r8, r8, -1
+        ld.64 r1, r62, 2048
+        sub  r2, r8, r59
+        call get64
+        mov  r9, r0
+        li   r16, 8
+        shr  r10, r9, r16
+        and  r10, r10, r39
+        and  r12, r9, r39
+        and  r16, r11, r10
+        or   r12, r12, r16
+        li   r16, 32
+        shr  r16, r9, r16
+        jz   r16, nw_c
+        ld.64 r1, r62, 224
+        addi r2, r16, -1
+        call get8
+        or   r12, r12, r0
+nw_c:   mov  r11, r12
+        ld.64 r1, r62, 224
+        sub  r2, r8, r59
+        call get8
+        eq   r16, r0, r12
+        jnz  r16, nw_l
+        ld.64 r1, r62, 224
+        sub  r2, r8, r59
+        mov  r3, r12
+        call put8
+        li   r15, 1
+        jmp  nw_l
+nw_e:   jnz  r15, nw_p
+nw_d:   ret
+
+; sf: r1 a slot, r2 GS, r3 GC, r4 NEED at a pc -> r0 bit 0 its register's guard site there, 1 its cover, 2 it is needed
+sf:     shl  r16, r1, r38
+        addi r16, r16, 152
+        ldx.64 r16, r62, r16
+        li   r18, 1
+        shr  r17, r2, r16
+        and  r0, r17, r18
+        shr  r17, r3, r16
+        and  r17, r17, r18
+        add  r17, r17, r17
+        or   r0, r0, r17
+        shr  r17, r4, r1
+        and  r17, r17, r18
+        li   r19, 2
+        shl  r17, r17, r19
+        or   r0, r0, r17
+        ret
+; gfacts: r1 a pc -> r10 GS, r11 GC, r12 NEED there (the caller's, saved by it)
+gfacts: save r8, r8
+        sub  r8, r1, r59
+        ld.64 r1, r62, 200
+        mov  r2, r8
+        call get64
+        mov  r10, r0
+        ld.64 r1, r62, 208
+        mov  r2, r8
+        call get64
+        ld.64 r11, r62, 2016            ; and the registers covered everywhere, never written or re-guarded
+        or   r11, r11, r0
+        ld.64 r16, r62, 2040
+        or   r11, r11, r16
+        ld.64 r1, r62, 224
+        mov  r2, r8
+        call get8
+        mov  r12, r0
+        ret
+
+; pre_guards: r1 a pc -> the guards of the slots whose site it is and that are needed there; each one's alias set is
+; the slots established on the way (covered, not a site here or an earlier slot) and needed
+pre_guards: save r8, r15
+        ld.64 r16, r62, 128
+        jz   r16, pg_d
+        mov  r8, r1
+        ld.64 r1, r62, 200              ; no guard site here, no guard
+        sub  r2, r8, r59
+        call get64
+        jz   r0, pg_d
+        mov  r1, r8
+        call gfacts
+        li   r13, 0
+pg_k:   ld.64 r16, r62, 128
+        lt   r16, r13, r16
+        jz   r16, pg_d
+        mov  r1, r13
+        mov  r2, r10
+        mov  r3, r11
+        mov  r4, r12
+        call sf
+        li   r16, 5
+        and  r17, r0, r16
+        ne   r17, r17, r16
+        jnz  r17, pg_n                  ; ctl:PREHDR
+        li   r14, 0
+        li   r15, 0
+pg_j:   ld.64 r16, r62, 128
+        lt   r16, r15, r16
+        jz   r16, pg_g
+        eq   r16, r15, r13
+        jnz  r16, pg_jn
+        mov  r1, r15
+        mov  r2, r10
+        mov  r3, r11
+        mov  r4, r12
+        call sf
+        li   r16, 6
+        and  r17, r0, r16
+        ne   r17, r17, r16
+        jnz  r17, pg_jn
+        li   r16, 1
+        and  r16, r0, r16
+        jz   r16, pg_jl
+        lt   r16, r15, r13
+        jz   r16, pg_jn
+pg_jl:  li   r16, 1
+        shl  r16, r16, r15
+        or   r14, r14, r16
+pg_jn:  addi r15, r15, 1
+        jmp  pg_j
+pg_g:   mov  r1, r13
+        mov  r2, r14
+        li   r16, 4
+        shr  r3, r12, r16
+        mov  r4, r8
+        call gset
+pg_n:   addi r13, r13, 1
+        jmp  pg_k
+pg_d:   ret
+
+; door_guards: r1 a door (an entry stub's, a same-region call's or tail's target, the word after reset, free or
+; an allocation) ->
+; the guards of the slots covered there, needed there and not sited there, each against those before it
+door_guards: save r8, r14
+        ld.64 r16, r62, 128
+        jz   r16, dg_d
+        mov  r8, r1
+        call gfacts
+        li   r13, 0
+        li   r14, 0
+dg_k:   ld.64 r16, r62, 128
+        lt   r16, r13, r16
+        jz   r16, dg_d
+        mov  r1, r13
+        mov  r2, r10
+        mov  r3, r11
+        mov  r4, r12
+        call sf
+        li   r16, 7
+        and  r17, r0, r16
+        li   r16, 6
+        ne   r17, r17, r16
+        jnz  r17, dg_n
+        mov  r1, r13
+        mov  r2, r14
+        li   r16, 4
+        shr  r3, r12, r16
+        mov  r4, r8
+        call gset
+        li   r16, 1
+        shl  r16, r16, r13
+        or   r14, r14, r16
+dg_n:   addi r13, r13, 1
+        jmp  dg_k
+dg_d:   ret

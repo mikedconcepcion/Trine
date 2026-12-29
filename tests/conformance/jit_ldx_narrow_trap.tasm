@@ -1,0 +1,14 @@
+; the per-access bound under a hoisted base. The door demands only
+; the access's own width (4 bytes), so its guard passes and the loop runs
+; native; the bound inside the loop traps at k = 16 (len - k = 0 < 4), at the
+; ldx's own pc, after exactly the instructions that retired before it.
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1
+    li r3, 0
+    li r6, 0
+rd:
+    ldx.32 r7, r2, r3
+    add r6, r6, r7
+    addi r3, r3, 4
+    jmp rd

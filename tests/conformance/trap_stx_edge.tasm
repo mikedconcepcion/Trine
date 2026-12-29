@@ -1,0 +1,15 @@
+; k == len passes `k > len` and is caught only by `len - k < width`. Written as
+; two compares because `k + width > len` wraps for large k; this is the case
+; that proves the second one is present and correctly placed.
+;
+; The first store must succeed, so a trapping store is shown to leave the
+; object's earlier contents intact.
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r5, 55
+    li r3, 0
+    stx.64 r2, r5, r3       ; in range
+    li r3, 64               ; k == len: 64 - 64 = 0 < 8
+    stx.64 r2, r5, r3       ; traps HERE
+    halt

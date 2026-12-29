@@ -1,0 +1,9 @@
+; one request at one site, so the summary line is singular. This is
+; the README's first program, which only writes.
+.data msg
+        .ascii "hello, world\n"
+        ldd  r2, msg
+        li   r1, 1
+        li   r3, 13
+        host 2
+        halt

@@ -1,0 +1,10 @@
+; the chain's "no native code here" path, both ways: the callee
+; starts with div (never compiled), and the second return lands on halt.
+        li   r1, 84
+        li   r2, 2
+        call half
+        addi r3, r3, 1           ; 43, then overwritten by the second call
+        call half
+        halt
+half:   div  r3, r1, r2
+        ret

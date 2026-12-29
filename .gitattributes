@@ -1,0 +1,5 @@
+# The tests compare bytes: every text file is LF on every system.
+* text eol=lf
+*.tbin binary
+# this one holds a NUL byte on purpose
+tests/asmfail/nul_byte.tasm -text

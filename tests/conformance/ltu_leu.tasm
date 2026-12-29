@@ -1,0 +1,17 @@
+; unsigned compares at 0, 1, -1 (the largest unsigned) and
+; INT64_MIN (2^63 unsigned), against a signed lt for contrast.
+        li   r1, -1
+        li   r2, 1
+        ldc  r3, -9223372036854775808
+        li   r4, 0
+        ltu  r5, r2, r1          ; 1 <u max        -> 1
+        ltu  r6, r1, r2          ; max <u 1        -> 0
+        lt   r7, r1, r2          ; signed -1 < 1   -> 1
+        ltu  r8, r3, r1          ; 2^63 <u max     -> 1
+        ltu  r9, r2, r3          ; 1 <u 2^63       -> 1
+        leu  r10, r1, r1         ; equal           -> 1
+        leu  r11, r1, r4         ; max <=u 0       -> 0
+        leu  r12, r4, r4         ; 0 <=u 0         -> 1
+        ltu  r13, r4, r4         ; 0 <u 0          -> 0
+        ltu  r14, r3, r2         ; 2^63 <u 1       -> 0
+        halt

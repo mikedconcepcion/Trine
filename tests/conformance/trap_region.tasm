@@ -1,0 +1,8 @@
+; a forged reference claiming off=4000 len=65534 in a 4096-byte region.
+; The span check alone would accept it — len comes from the reference. The
+; REGION check is what bounds the access against real memory, and it is what
+; makes sandboxing hold against arbitrary bit patterns.
+.mem 4096
+    ldc r1, 281466386780064
+    ld.64 r2, r1, 0
+    halt

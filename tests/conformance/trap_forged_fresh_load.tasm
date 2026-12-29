@@ -1,0 +1,6 @@
+; a forged reference (off 64, len 8, gen 0) into memory never allocated. The pool epoch is now 1, so a zeroed
+; header fails the epoch check.
+        ldc  r2, 34359738432       ; 8 << 32
+        addi r2, r2, 64            ; pc 1: off 64, len 8, gen 0
+        ld.64 r3, r2, 0            ; pc 2: trap epoch
+        halt

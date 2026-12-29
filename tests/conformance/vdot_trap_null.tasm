@@ -1,0 +1,12 @@
+;;needs float
+; n = 0 still checks both references: the second null traps span (9).
+.mem 4096
+        jmp  go
+go:     li   r1, 16
+        alloc.arena r10, r1
+        li   r11, 0
+        li   r12, 0
+        li   r13, 0
+        li   r20, 0
+        vdot.f32x16 r20, r10, r12
+        halt

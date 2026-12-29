@@ -1,0 +1,30 @@
+; jit_store_check with copy. 8 bytes copied from r6 onto r2 at 56 land on r4's header (65512), and the
+; next load through r4 traps gen at pc 18. r2 is not cached (a copy's references are not candidates), r4 is; the
+; check after the copy must leave for the interpreter. Steps: 18 before the loop, then ldx 1, copy 1 + ceil(8 / 64)
+; = 2, addi, lt and jnz 3, and the trapping load 1: 25.
+.mem 65536
+li r1, 16
+alloc.pool r4, r1           ; payload 65520, header 65512
+li r1, 64
+alloc.pool r5, r1           ; payload 65448, header 65440
+ldc r9, 274877972481        ; 1 | 1 << 16 | 64 << 32: gen 1, epoch 1, size 64, pool
+st.64 r5, r9, 0             ; the fake header, at 65448
+addi r2, r5, 8              ; r2: offset 65456, length 64, gen 1
+li r1, 16
+alloc.pool r6, r1           ; the source: payload 65424
+ldc r9, 2147483648
+st.64 r6, r9, 0             ; r6[0] = 2^31: generation 0 as a header
+alloc.pool r20, r1          ; payload 65400; ends the region
+li r3, 56                   ; r2's offset, the pair (r2, r3)
+li r7, 0                    ; r6's offset, the pair (r6, r7)
+li r8, 8                    ; n
+li r13, 0
+li r10, 0                   ; i
+li r11, 3
+loop:
+ldx.64 r12, r4, r13         ; pc 18
+copy r2, r6, r8             ; r2[56..64) = r6[0..8)
+addi r10, r10, 1
+lt r1, r10, r11
+jnz r1, loop
+halt

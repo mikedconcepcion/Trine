@@ -1,0 +1,593 @@
+; src/exe/klist.tasm: K's listings (SPEC 11.11), as host/listing.c makes them: OPEN mode
+; 2 reads a directory below a grant, keeps each entry a guest could open (its name keeps the path rules, it is a
+; file or a directory, and it resolves strictly below the grant, links followed), sorts the names bytewise and
+; renders "f SIZE MTIME_NS NAME" and "d 0 MTIME_NS NAME" lines; READ, SIZE and CLOSE then take the text as a file.
+; Joined after kfopen.tasm (k_fs, the registers and the helpers: kfile.tasm's header), and before ktext.tasm (the
+; sort, the text and READ).
+;
+; Memory, all pool objects, each freed when done with: an entry: +0 its size, +8 its time, +16 its kind ('f'
+; or 'd'), +17 its name; an index of entries: a top of 1,024 references to blocks of 1,024 references; the
+; text: a head (+0 its length, +8 up to 1,024 chunks) and chunks of 65,520 bytes. The pool gives a freed block
+; back only to a request of its own size, in steps of 16 bytes, so K keeps the free blocks of each size (k_fs
+; +112: 4,096 sizes, 32 bits each) and counts a block when the pool must carve it. Past 48 MiB carved OPEN
+; answers IO, as trine run answers when malloc fails, so K, with 64 MiB, never runs out. klmake keeps r33 and
+; r39 in k_fs +96 and +104 and uses r9-r14 and r32-r38; the collectors keep the entries' count in r9, their
+; index in r10 and the directory's real path in k_fs +56 (r35 bytes).
+
+; klal: r1 bytes -> r0 a pool object, or -1 past the budget. Uses r16-r17.
+klal:   addi r16, r1, 15
+        li   r17, -16
+        and  r16, r16, r17              ; the block's payload: its size, in steps of 16
+        li   r17, 2
+        shr  r17, r16, r17
+        addi r17, r17, -4               ; that size's place in the table
+        ld.64 r0, r63, 112
+        ldx.32 r0, r0, r17
+        jz   r0, kla_c
+        addi r0, r0, -1                 ; a free block of this size: the pool takes it, and carves nothing
+        ld.64 r16, r63, 112
+        stx.32 r16, r0, r17
+        alloc.pool r0, r1
+        ret
+kla_c:  addi r16, r16, 8                ; none: the block and its header are carved
+        ld.64 r17, r63, 88
+        add  r16, r17, r16
+        ldc  r17, 50331648
+        lt   r17, r17, r16
+        jnz  r17, kla_n
+        st.64 r63, r16, 88
+        alloc.pool r0, r1
+        ret
+kla_n:  li   r0, -1
+        ret
+
+; klfr: frees the pool object r1: one more free block of its size, and nothing back to the count (the pool keeps
+; the block for that size). Uses r16-r17 and r31, which nothing else in K uses.
+klfr:   rlen r16, r1
+        addi r16, r16, 15
+        li   r17, -16
+        and  r16, r16, r17
+        li   r17, 2
+        shr  r16, r16, r17
+        addi r16, r16, -4
+        ld.64 r17, r63, 112
+        ldx.32 r31, r17, r16
+        addi r31, r31, 1                ; ctl:KFOOT
+        stx.32 r17, r31, r16
+        free r1
+        ret
+
+; kixg: r1 an index, r2 a position -> r0 the reference there. Uses r16-r17.
+kixg:   li   r16, 10
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r0, r1, r17
+        li   r16, 1023
+        and  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r0, r0, r17
+        ret
+
+; kixs: r1 an index, r2 a position (its block made), r3 a reference to put there. Uses r16-r18.
+kixs:   li   r16, 10
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r18, r1, r17
+        li   r16, 1023
+        and  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        stx.64 r18, r3, r17
+        ret
+
+; kixmk: r1 positions -> r0 an index with their blocks made, or -1 (nothing kept). Uses r1-r7, r16-r17.
+kixmk:  mov  r5, r1
+        li   r1, 8192
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kim_r
+        mov  r4, r0
+        li   r3, 0
+kim_l:  lt   r17, r3, r5
+        jz   r17, kim_d
+        li   r1, 8192
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kim_f
+        li   r16, 7                     ; its place in the top: (r3 / 1,024) * 8
+        shr  r17, r3, r16
+        stx.64 r4, r0, r17
+        addi r3, r3, 1024
+        jmp  kim_l
+kim_d:  mov  r0, r4
+kim_r:  ret
+kim_f:  mov  r1, r4
+        call kixfree
+        li   r0, -1
+        ret
+
+; kixfree: frees the index r1, its blocks (made in order, from the first) and its top. Uses r1, r6-r7, r16-r17.
+kixfree:
+        mov  r6, r1
+        li   r7, 0
+kif_l:  li   r16, 8192
+        eq   r17, r7, r16
+        jnz  r17, kif_d
+        ldx.64 r1, r6, r7
+        jz   r1, kif_d
+        call klfr
+        addi r7, r7, 8
+        jmp  kif_l
+kif_d:  mov  r1, r6
+        jmp  klfr
+
+; klmake: OPEN mode 2 once klst has passed: the directory's real path in k_fs +48 (r37 bytes), r33 the grant's real
+; path, r39 the free handle -> r1 the handle, its slot a listing, or IO.
+klmake: st.64 r63, r33, 96
+        st.64 r63, r39, 104
+        ld.64 r20, r63, 48              ; the real path, kept in k_fs +56: the entries' checks use +48
+        ld.64 r21, r63, 56
+        li   r22, 0
+klm_c:  lt   r17, r22, r37
+        jz   r17, klm_d
+        ldx.8 r16, r20, r22
+        stx.8 r21, r16, r22
+        addi r22, r22, 1
+        jmp  klm_c
+klm_d:  li   r16, 0
+        stx.8 r21, r16, r22
+        mov  r35, r37
+        li   r9, 0
+        li   r11, 0
+        li   r1, 0
+        call kixmk                      ; an index, its blocks made as entries come
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, klm_x
+        mov  r10, r0
+        jnz  r61, klm_l
+        call klwin
+        jmp  klm_s
+klm_l:  call kllin
+klm_s:  jnz  r0, klm_f
+        call klsort
+        jnz  r0, klm_f
+        call klrend
+        mov  r13, r0                    ; the text, or -1
+        call kldrop
+        li   r16, -1
+        eq   r17, r13, r16
+        jnz  r17, klm_x
+        ld.64 r39, r63, 104
+        li   r16, 24
+        mul  r17, r39, r16
+        ld.64 r16, r63, 0
+        li   r18, 4                     ; a listing: its text, read from 0
+        stx.64 r16, r18, r17
+        addi r17, r17, 8
+        stx.64 r16, r13, r17
+        addi r17, r17, 8
+        li   r18, 0
+        stx.64 r16, r18, r17
+        ld.64 r33, r63, 96
+        mov  r1, r39
+        ret
+klm_f:  li   r11, 0                     ; ctl:KDROP no second index yet: the collectors keep a name's length here
+        call kldrop
+klm_x:  ld.64 r33, r63, 96
+        ld.64 r39, r63, 104
+        li   r1, -6                     ; IO
+        ret
+
+; kldrop: frees the r9 entries of the index r10, the index, and the index r11 if there is one.
+kldrop: li   r12, 0
+kld_l:  lt   r17, r12, r9
+        jz   r17, kld_i
+        mov  r1, r10
+        mov  r2, r12
+        call kixg
+        mov  r1, r0
+        call klfr
+        addi r12, r12, 1
+        jmp  kld_l
+kld_i:  mov  r1, r10
+        call kixfree
+        jz   r11, kld_r
+        mov  r1, r11
+        jmp  kixfree
+kld_r:  ret
+
+; klpush: an entry kept: r1 its name's length (the name in k_fs +16), r2 its kind, r3 its size, r4 its time ->
+; r0 0, or -1 past the budget. Uses r0-r8, r16-r21.
+klpush: mov  r5, r2
+        mov  r6, r3
+        mov  r7, r4
+        mov  r8, r1
+        ldc  r16, 1048576               ; the index's top holds 1,024 blocks
+        eq   r17, r9, r16
+        jnz  r17, klp_n
+        li   r16, 1023
+        and  r17, r9, r16
+        jnz  r17, klp_e
+        li   r1, 8192                   ; the next block
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, klp_n
+        li   r16, 7
+        shr  r17, r9, r16
+        stx.64 r10, r0, r17
+klp_e:  addi r1, r8, 17
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, klp_n
+        st.64 r0, r6, 0
+        st.64 r0, r7, 8
+        st.8 r0, r5, 16
+        ld.64 r20, r63, 16
+        li   r21, 0
+klp_c:  lt   r17, r21, r8
+        jz   r17, klp_s
+        ldx.8 r16, r20, r21
+        addi r17, r21, 17
+        stx.8 r0, r16, r17
+        addi r21, r21, 1
+        jmp  klp_c
+klp_s:  mov  r3, r0
+        mov  r1, r10
+        mov  r2, r9
+        call kixs
+        addi r9, r9, 1
+        li   r0, 0
+        ret
+klp_n:  li   r0, -1
+        ret
+
+; kljoin: k_fs +24 = the directory's real path (k_fs +56, r35 bytes), the separator, the name (k_fs +16, r11
+; bytes), a 0 -> r37 its length. Uses r16-r23.
+kljoin: ld.64 r20, r63, 56
+        ld.64 r21, r63, 24
+        li   r22, 0
+klj_d:  lt   r17, r22, r35
+        jz   r17, klj_s
+        ldx.8 r16, r20, r22
+        stx.8 r21, r16, r22
+        addi r22, r22, 1
+        jmp  klj_d
+klj_s:  li   r16, 92
+        jz   r61, klj_t
+        li   r16, 47
+klj_t:  stx.8 r21, r16, r22
+        addi r22, r22, 1
+        ld.64 r20, r63, 16
+        li   r23, 0
+klj_n:  lt   r17, r23, r11
+        jz   r17, klj_e
+        ldx.8 r16, r20, r23
+        stx.8 r21, r16, r22
+        addi r22, r22, 1
+        addi r23, r23, 1
+        jmp  klj_n
+klj_e:  li   r16, 0
+        stx.8 r21, r16, r22
+        mov  r37, r22
+        ret
+
+; klwin: Windows' collector: FindFirstFileW on REAL\*, FindNextFileW to the end, FindClose -> r0 0, or -1 (IO or
+; past the budget).
+klwin:  li   r11, 1                     ; the pattern: the real path, '\', '*'
+        ld.64 r20, r63, 16
+        li   r16, 42
+        st.8 r20, r16, 0
+        call kljoin
+        ld.64 r1, r63, 24
+        mov  r2, r37
+        ld.64 r3, r63, 32
+        call ku16
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, klw_io
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        ld.64 r1, r63, 80
+        call kad
+        mov  r3, r0
+        li   r1, 16                     ; CALL FindFirstFileW
+        host 7
+        li   r16, -1
+        ne   r17, r0, r16
+        jnz  r17, klw_h
+        li   r16, 2                     ; ERROR_FILE_NOT_FOUND: nothing there
+        eq   r17, r1, r16
+        jnz  r17, klw_0
+klw_io: li   r0, -1
+        ret
+klw_h:  mov  r36, r0
+klw_e:  call klwent
+        jnz  r0, klw_z
+        mov  r2, r36
+        ld.64 r1, r63, 80
+        call kad
+        mov  r3, r0
+        li   r1, 17                     ; CALL FindNextFileW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jnz  r17, klw_e
+        li   r0, 0
+klw_z:  mov  r37, r0
+        mov  r2, r36
+        li   r1, 18                     ; CALL FindClose
+        host 7
+        mov  r0, r37
+        ret
+klw_0:  li   r0, 0
+        ret
+
+; klwent: the entry FindFirstFileW or FindNextFileW put in k_fs +80 (WIN32_FIND_DATAW), kept if it should be ->
+; r0 0, or -1 past the budget.
+klwent: ld.64 r20, r63, 80              ; its name's units (cFileName, +44), to k_fs +40
+        ld.64 r21, r63, 40
+        li   r22, 0
+kle_c:  li   r16, 260
+        eq   r17, r22, r16
+        jnz  r17, kle_u
+        add  r16, r22, r22
+        addi r16, r16, 44
+        ldx.16 r23, r20, r16
+        ldc  r17, 65535
+        and  r23, r23, r17
+        jz   r23, kle_u
+        add  r16, r22, r22
+        stx.16 r21, r23, r16
+        addi r22, r22, 1
+        jmp  kle_c
+kle_u:  ld.64 r1, r63, 40
+        mov  r2, r22
+        ld.64 r3, r63, 16
+        call ku8
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kle_0                 ; not UTF-16: left out
+        mov  r11, r0
+        ld.64 r1, r63, 16
+        mov  r2, r11
+        call kpchk
+        jnz  r0, kle_0
+        ld.64 r20, r63, 80
+        ldc  r16, 0xFFFFFFFF
+        li   r17, 32
+        ld.32 r12, r20, 0               ; the attributes
+        and  r12, r12, r16
+        ld.32 r13, r20, 28              ; the size, high and low
+        and  r13, r13, r16
+        shl  r13, r13, r17
+        ld.32 r18, r20, 32
+        and  r18, r18, r16
+        or   r13, r13, r18
+        ld.32 r14, r20, 24              ; the last write, high and low
+        and  r14, r14, r16
+        shl  r14, r14, r17
+        ld.32 r18, r20, 20
+        and  r18, r18, r16
+        or   r14, r14, r18
+        li   r16, 1024                  ; a link: judged by where it leads
+        and  r17, r12, r16
+        jz   r17, kle_d
+        call klwlink
+        jnz  r0, kle_0
+kle_d:  li   r16, 64                    ; a device: left out
+        and  r17, r12, r16
+        jnz  r17, kle_0
+        ldc  r16, 116444736000000000
+        sub  r14, r14, r16
+        li   r16, 100
+        mul  r14, r14, r16
+        li   r2, 102                    ; 'f'
+        li   r16, 16
+        and  r17, r12, r16
+        jz   r17, kle_p
+        li   r2, 100                    ; 'd', its size 0
+        li   r13, 0
+kle_p:  mov  r1, r11
+        mov  r3, r13
+        mov  r4, r14
+        jmp  klpush
+kle_0:  li   r0, 0
+        ret
+
+; klwlink: the entry (its name in k_fs +16, r11 bytes) is a reparse point: opened through it, kept if its final
+; path lies strictly below the grant, with the target's attributes, size and time in r12-r14 -> r0 0, or 1 to
+; leave it out.
+klwlink:
+        call kljoin
+        ld.64 r1, r63, 24
+        mov  r2, r37
+        ld.64 r3, r63, 32
+        call ku16
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kll_n
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r3, 0
+        li   r4, 7                      ; FILE_SHARE_READ | WRITE | DELETE
+        li   r5, 0
+        li   r6, 3                      ; OPEN_EXISTING
+        ldc  r7, 0x2000000              ; FILE_FLAG_BACKUP_SEMANTICS
+        li   r8, 0
+        li   r1, 10                     ; CALL CreateFileW
+        host 7
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kll_n
+        mov  r15, r0
+        li   r38, 1
+        call kfinal
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kll_c
+        ld.64 r1, r63, 48
+        mov  r2, r0
+        mov  r3, r33
+        li   r4, 0
+        li   r5, 1
+        call kbelow
+        jz   r0, kll_c
+        mov  r2, r15
+        ld.64 r1, r63, 72
+        call kad
+        mov  r3, r0
+        li   r1, 19                     ; CALL GetFileInformationByHandle
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, kll_c
+        ld.64 r20, r63, 72              ; BY_HANDLE_FILE_INFORMATION
+        li   r17, 32
+        ld.32 r12, r20, 0
+        and  r12, r12, r16
+        ld.32 r13, r20, 32
+        and  r13, r13, r16
+        shl  r13, r13, r17
+        ld.32 r18, r20, 36
+        and  r18, r18, r16
+        or   r13, r13, r18
+        ld.32 r14, r20, 24
+        and  r14, r14, r16
+        shl  r14, r14, r17
+        ld.32 r18, r20, 20
+        and  r18, r18, r16
+        or   r14, r14, r18
+        li   r38, 0
+kll_c:  mov  r2, r15
+        li   r1, 14                     ; CALL CloseHandle
+        host 7
+        mov  r0, r38
+        ret
+kll_n:  li   r0, 1
+        ret
+
+; kllin: Linux's collector: openat (O_DIRECTORY), getdents64 to the end (or an error: readdir's NULL), close ->
+; r0 0, or -1 (IO or past the budget).
+kllin:  ld.64 r1, r63, 56
+        call kad
+        mov  r3, r0
+        li   r2, -100
+        ldc  r4, 0x90000                ; O_RDONLY | O_DIRECTORY | O_CLOEXEC
+        li   r5, 0
+        li   r1, 257                    ; SYS openat
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, klw_io
+        mov  r36, r0
+kln_g:  mov  r2, r36
+        ld.64 r1, r63, 80
+        call kad
+        mov  r3, r0
+        li   r4, 32768
+        li   r1, 217                    ; SYS getdents64
+        host 7
+        li   r16, 0
+        le   r17, r0, r16
+        jnz  r17, kln_d
+        mov  r12, r0                    ; the bytes read
+        li   r13, 0                     ; a record's place
+kln_r:  lt   r17, r13, r12
+        jz   r17, kln_g
+        ld.64 r20, r63, 80
+        addi r16, r13, 16
+        ldx.16 r14, r20, r16
+        ldc  r16, 65535
+        and  r14, r14, r16              ; its length
+        ld.64 r21, r63, 16              ; its name (+19, to its 0), to k_fs +16
+        li   r11, 0
+        addi r22, r13, 19
+kln_n:  li   r16, 1024
+        eq   r17, r11, r16
+        jnz  r17, kln_k
+        add  r16, r22, r11
+        ldx.8 r17, r20, r16
+        jz   r17, kln_k
+        stx.8 r21, r17, r11
+        addi r11, r11, 1
+        jmp  kln_n
+kln_k:  call kllent
+        jnz  r0, kln_z
+        add  r13, r13, r14
+        jmp  kln_r
+kln_d:  li   r0, 0
+kln_z:  mov  r37, r0
+        mov  r2, r36
+        li   r1, 3                      ; SYS close
+        host 7
+        mov  r0, r37
+        ret
+
+; kllent: an entry getdents64 gave (its name in k_fs +16, r11 bytes), kept if it should be: realpath strictly below
+; the grant, then stat a regular file or a directory -> r0 0, or -1 past the budget.
+kllent: ld.64 r1, r63, 16
+        mov  r2, r11
+        call kpchk
+        jnz  r0, kle_0
+        call kljoin
+        ld.64 r1, r63, 24
+        call kopath
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kle_0
+        mov  r15, r0
+        call kfdlink
+        mov  r34, r0                    ; the target's length, or -1
+        mov  r2, r15
+        ld.64 r1, r63, 72
+        call kad
+        mov  r3, r0
+        li   r1, 5                      ; SYS fstat
+        host 7
+        mov  r38, r0
+        mov  r2, r15
+        li   r1, 3                      ; SYS close
+        host 7
+        li   r16, 0
+        lt   r17, r34, r16
+        jnz  r17, kle_0
+        lt   r17, r38, r16
+        jnz  r17, kle_0
+        ld.64 r1, r63, 48
+        mov  r2, r34
+        mov  r3, r33
+        li   r4, 0
+        li   r5, 0
+        call kbelow
+        jz   r0, kle_0
+        ld.64 r20, r63, 72
+        ld.32 r17, r20, 24              ; st_mode
+        li   r16, 61440
+        and  r17, r17, r16
+        li   r2, 102                    ; 'f', with st_size
+        ld.64 r3, r20, 48
+        ldc  r16, 32768
+        eq   r18, r17, r16
+        jnz  r18, kln_t
+        li   r2, 100                    ; 'd', its size 0
+        li   r3, 0
+        li   r16, 16384
+        ne   r18, r17, r16
+        jnz  r18, kle_0
+kln_t:  ld.64 r4, r20, 88               ; st_mtim: seconds and nanoseconds
+        ldc  r16, 1000000000
+        mul  r4, r4, r16
+        ld.64 r16, r20, 96
+        add  r4, r4, r16
+        mov  r1, r11
+        jmp  klpush

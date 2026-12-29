@@ -1,0 +1,27 @@
+; a comparison into a register that is also a cached reference, then the jump that tests it. The loop reads
+; through r2, so the compiler caches it; after the loop a comparison writes r2 and a jump tests it, and r2 is
+; read through again at `never` (which no run reaches), so the compiler puts r2's guard between the comparison
+; and the jump. A comparison's 1 is no reference: the guard fails and the run goes on in the region's twin AT
+; THE JUMP, with the processor's flags the guard's and not the comparison's. The jump there must test the
+; register.
+.mem 4096
+        li   r1, 64
+        alloc.arena r2, r1       ; A
+        li   r3, 1
+        st.64 r2, r3, 0          ; A[0] = 1
+        li   r4, 0               ; i
+        li   r5, 5               ; n
+        li   r6, 0               ; acc
+loop:   ld.64 r7, r2, 0          ; pc 7
+        add  r6, r6, r7
+        addi r4, r4, 1
+        lt   r10, r4, r5
+        jnz  r10, loop
+        lt   r2, r3, r6          ; pc 12: 1 < 5, into the register the loop read through
+        jz   r2, out             ; pc 13: not taken; r2's guard sits before it
+        jnz  r11, never          ; r11 is 0: never taken; it makes r2 needed at the jump
+        addi r6, r6, 100
+        halt                     ; pc 16
+never:  ld.64 r12, r2, 0
+        halt
+out:    halt

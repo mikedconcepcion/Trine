@@ -1,0 +1,18 @@
+; a guard fails at a call within the region. f's door needs r2 (a use at pc 9 through r2, on a branch
+; never taken), so the call at pc 5 runs that door's guard inline; r2 holds a number, 5, and it fails after three
+; steps of this entry (li, li, call). The failure goes on at f's door in the twin, with those steps counted; f
+; returns through the chain to pc 6. r6 = 7 + 1 + 100 = 108.
+; Steps: 3, li, li and the call, f's jz, addi and ret, the addi and the halt: 11.
+.mem 4096
+        li   r1, 64
+        alloc.arena r3, r1       ; pc 1
+        alloc.arena r9, r1       ; pc 2: the region starts after it
+        li   r2, 5               ; pc 3: a number
+        li   r6, 7               ; pc 4
+        call f                   ; pc 5
+        addi r6, r6, 100         ; pc 6
+        halt                     ; pc 7
+f:      jz   r13, fskip          ; pc 8: r13 = 0
+        ldx.64 r10, r2, r8       ; pc 9: never run
+fskip:  addi r6, r6, 1           ; pc 10
+        ret                      ; pc 11

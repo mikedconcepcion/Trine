@@ -1,0 +1,526 @@
+; rpmap: r1 t, r2 its end -> its map, at the region's next loop, all 255 but for what is taken; r0 the live registers
+; and the homes
+rpmap:  save r8, r15
+        mov  r8, r1
+        mov  r9, r2
+        ld.64 r1, r62, 2216
+        addi r1, r1, 1
+        call rarec
+        mov  r14, r0
+        mov  r15, r1
+        li   r16, -1
+        li   r17, 0
+rq_f:   li   r18, 64
+        lt   r18, r17, r18
+        jz   r18, rq_h
+        add  r18, r15, r17
+        stx.64 r14, r16, r18
+        addi r18, r18, 128
+        stx.64 r14, r16, r18
+        addi r17, r17, 8
+        jmp  rq_f
+rq_h:   ld.64 r20, r62, 2208            ; stage 13: XMM homes, xmm6-xmm15, for the registers used more as floats than
+        li   r10, 6                     ; as integers, the most float uses first (ties: the lower number); they leave
+        li   r12, 0                     ; `used`
+rq_hh:  li   r16, 16                    ; ctl:XNOHOME
+        lt   r16, r10, r16
+        jz   r16, rq_hx
+        li   r30, -1                    ; the best
+        li   r31, 0
+rq_hr:  ld.64 r16, r20, 400
+        shr  r16, r16, r31
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, rq_hn
+        li   r17, 2
+        shl  r17, r31, r17
+        addi r18, r17, 768
+        ldx.32 r18, r20, r18
+        and  r18, r18, r35              ; fac
+        addi r19, r17, 512
+        ldx.32 r19, r20, r19
+        and  r19, r19, r35              ; cnt
+        add  r21, r18, r18
+        lt   r21, r19, r21
+        jz   r21, rq_hn
+        li   r21, -1
+        eq   r21, r30, r21
+        jnz  r21, rq_hb
+        li   r17, 2
+        shl  r21, r30, r17
+        addi r21, r21, 768
+        ldx.32 r21, r20, r21
+        and  r21, r21, r35
+        lt   r21, r21, r18
+        jz   r21, rq_hn
+rq_hb:  mov  r30, r31
+rq_hn:  addi r31, r31, 1
+        li   r16, 64
+        lt   r16, r31, r16
+        jnz  r16, rq_hr
+        li   r16, -1
+        eq   r16, r30, r16
+        jnz  r16, rq_hx
+        addi r16, r30, 128
+        add  r16, r15, r16
+        stx.8 r14, r10, r16
+        li   r16, 1
+        shl  r16, r16, r30
+        or   r12, r12, r16
+        ld.64 r17, r20, 400
+        li   r18, -1
+        xor  r18, r18, r16
+        and  r17, r17, r18
+        st.64 r20, r17, 400
+        addi r10, r10, 1
+        jmp  rq_hh
+rq_hx:  addi r16, r15, 96
+        stx.64 r14, r12, r16
+rq_s:   li   r10, 0                     ; the slots the loop frees: no use reachable from inside it, nor past it
+        li   r11, 0
+rq_k:   ld.64 r16, r62, 128
+        lt   r16, r11, r16
+        jz   r16, rq_p
+        addi r12, r9, 1
+        lt   r16, r12, r60
+        jz   r16, rq_kj
+        ld.64 r1, r62, 224
+        sub  r2, r12, r59
+        call get8
+        shr  r16, r0, r11
+        li   r17, 1
+        and  r16, r16, r17
+        jnz  r16, rq_kn
+rq_kj:  mov  r12, r8
+rq_kl:  lt   r16, r9, r12
+        jnz  r16, rq_ky
+        ld.64 r1, r62, 224
+        sub  r2, r12, r59
+        call get8
+        shr  r16, r0, r11
+        li   r17, 1
+        and  r16, r16, r17
+        jnz  r16, rq_kn
+        addi r12, r12, 1
+        jmp  rq_kl
+rq_ky:  li   r16, 1
+        shl  r16, r16, r11
+        or   r10, r10, r16              ; ctl:RAFREE
+rq_kn:  addi r11, r11, 1
+        jmp  rq_k
+rq_p:   ld.64 r20, r62, 2208            ; the pool: POOL less the slots in use that are not freed; each one's cost
+        li   r12, 0                     ; np
+        li   r11, 0
+rq_pl:  li   r16, 10
+        lt   r16, r11, r16
+        jz   r16, rq_l
+        ldd  r16, t_pool
+        ldx.8 r17, r16, r11
+        and  r17, r17, r39              ; x
+        li   r16, 12
+        lt   r16, r17, r16
+        jnz  r16, rq_pt
+        addi r16, r17, -12
+        ld.64 r18, r62, 128
+        lt   r18, r16, r18
+        jz   r18, rq_pt
+        shr  r18, r10, r16
+        li   r19, 1
+        and  r18, r18, r19
+        jz   r18, rq_pn
+rq_pt:  addi r16, r12, 416
+        stx.8 r20, r17, r16
+        li   r18, 3                     ; its class: rcx 0, rdx 1, r8-r11 2, else 3
+        li   r16, 1
+        eq   r16, r17, r16
+        jz   r16, rq_c1
+        li   r18, 0
+rq_c1:  li   r16, 2
+        eq   r16, r17, r16
+        jz   r16, rq_c2
+        li   r18, 1
+rq_c2:  li   r16, 8
+        lt   r16, r17, r16
+        jnz  r16, rq_c3
+        li   r16, 12
+        lt   r16, r17, r16
+        jz   r16, rq_c3
+        li   r18, 2
+rq_c3:  li   r16, 2
+        shl  r18, r18, r16
+        addi r18, r18, 384
+        ldx.32 r18, r20, r18
+        and  r18, r18, r35
+        shl  r16, r12, r16
+        addi r16, r16, 432
+        stx.32 r20, r18, r16
+        addi r12, r12, 1
+rq_pn:  addi r11, r11, 1
+        jmp  rq_pl
+rq_l:   li   r16, 0                     ; the two lists, by benefit (ties: the lower number first)
+        st.64 r20, r16, 480
+        st.64 r20, r16, 488
+        li   r11, 0
+rq_ll:  li   r16, 64
+        lt   r16, r11, r16
+        jz   r16, rq_g
+        ld.64 r16, r20, 400
+        shr  r16, r16, r11
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, rq_ln
+        ld.64 r16, r20, 408
+        shr  r16, r16, r11
+        and  r16, r16, r17              ; c: 1 written
+        li   r17, 2
+        shl  r17, r16, r17
+        addi r17, r17, 480              ; nl[c]'s place (two 32-bit halves)
+        ldx.32 r18, r20, r17
+        and  r18, r18, r35              ; j
+        addi r19, r18, 1
+        stx.32 r20, r19, r17
+        li   r17, 6
+        shl  r13, r16, r17
+        li   r17, 320                   ; the list: written at +256, read-only at +320
+        sub  r13, r17, r13
+        li   r17, 2
+        shl  r19, r11, r17
+        ldx.32 r19, r20, r19
+        and  r19, r19, r35              ; ben[r]
+rq_li:  jz   r18, rq_lp
+        add  r16, r13, r18
+        addi r16, r16, -1
+        ldx.8 r21, r20, r16
+        and  r21, r21, r39              ; lst[c][j - 1]
+        li   r17, 2
+        shl  r22, r21, r17
+        ldx.32 r22, r20, r22
+        and  r22, r22, r35
+        lt   r22, r22, r19              ; ctl:RATIE
+        jz   r22, rq_lp
+        add  r17, r13, r18
+        stx.8 r20, r21, r17
+        addi r18, r18, -1
+        jmp  rq_li
+rq_lp:  add  r17, r13, r18
+        stx.8 r20, r11, r17
+rq_ln:  addi r11, r11, 1
+        jmp  rq_ll
+rq_g:   li   r10, 0                     ; live
+        li   r11, 0                     ; dirty
+        li   r13, 0                     ; taken (a bit a pool place)
+        li   r16, 0                     ; the lists' tops
+        st.64 r20, r16, 488
+rq_gl:  li   r30, 0                     ; bv
+        li   r31, -1                    ; bc
+        li   r32, -1                    ; bk
+        li   r33, 0                     ; k
+rq_gk:  lt   r16, r33, r12
+        jz   r16, rq_gt
+        shr  r16, r13, r33
+        li   r17, 1
+        and  r16, r16, r17
+        jnz  r16, rq_gn
+        li   r17, 2
+        shl  r16, r33, r17
+        addi r16, r16, 432
+        ldx.32 r34, r20, r16
+        and  r34, r34, r35              ; ov[pool[k]]
+        li   r1, 0
+        call rqc
+        li   r1, 1
+        call rqc
+rq_gn:  addi r33, r33, 1
+        jmp  rq_gk
+rq_gt:  li   r16, -1
+        eq   r16, r31, r16
+        jnz  r16, rq_e
+        mov  r1, r31                    ; take lst[bc][top[bc]++] into pool[bk]
+        call rqtop
+        mov  r21, r0
+        li   r17, 2
+        shl  r16, r31, r17
+        addi r16, r16, 488
+        ldx.32 r17, r20, r16
+        addi r17, r17, 1
+        stx.32 r20, r17, r16
+        li   r16, 1
+        shl  r16, r16, r32
+        or   r13, r13, r16
+        addi r16, r32, 416
+        ldx.8 r17, r20, r16
+        and  r17, r17, r39
+        add  r16, r15, r21
+        stx.8 r14, r17, r16
+        li   r16, 1
+        shl  r16, r16, r21
+        or   r10, r10, r16
+        jz   r31, rq_gl
+        or   r11, r11, r16
+        jmp  rq_gl
+rq_e:   addi r16, r15, 64
+        stx.64 r14, r10, r16
+        addi r16, r15, 72
+        stx.64 r14, r11, r16
+        addi r16, r15, 80
+        stx.64 r14, r8, r16
+        addi r16, r15, 88
+        stx.64 r14, r9, r16
+        addi r16, r15, 96
+        ldx.64 r16, r14, r16
+        or   r0, r10, r16               ; the live registers and the homes
+        ret
+
+; rqc: r1 c (1 the written list) -> the pair (k r33, the top of list c) against the best so far (bv r30, bc r31, bk
+; r32): its saving, the benefit less the cost (r34) times 1, or 3 for a written value; ties go to the lower register
+; at the same k. RAW in r20.
+rqc:    li   r17, 2
+        shl  r16, r1, r17
+        addi r17, r16, 480
+        ldx.32 r18, r20, r17
+        and  r18, r18, r35              ; nl[c]
+        addi r17, r16, 488
+        ldx.32 r19, r20, r17
+        and  r19, r19, r35              ; top[c]
+        lt   r16, r19, r18
+        jz   r16, rc_d
+        mov  r22, r1
+        call rqtop
+        mov  r23, r0                    ; g
+        li   r17, 2
+        shl  r16, r23, r17
+        ldx.32 r16, r20, r16
+        and  r16, r16, r35              ; ben[g]
+        mov  r17, r34
+        jz   r22, rc_v
+        li   r18, 3                     ; ctl:RAOVW
+        mul  r17, r17, r18
+rc_v:   sub  r16, r16, r17              ; v
+        lt   r17, r30, r16
+        jnz  r17, rc_t
+        ne   r17, r16, r30
+        jnz  r17, rc_d
+        li   r17, -1
+        eq   r17, r31, r17
+        jnz  r17, rc_d
+        ne   r17, r32, r33
+        jnz  r17, rc_d
+        mov  r1, r31
+        mov  r19, r16
+        call rqtop
+        mov  r16, r19
+        lt   r17, r23, r0
+        jz   r17, rc_d
+rc_t:   mov  r30, r16
+        mov  r31, r22
+        mov  r32, r33
+rc_d:   ret
+; rqtop: r1 c -> r0 the guest register at the top of list c (RAW in r20)
+rqtop:  li   r17, 2
+        shl  r16, r1, r17
+        addi r16, r16, 488
+        ldx.32 r16, r20, r16
+        and  r16, r16, r35
+        li   r17, 6
+        shl  r17, r1, r17
+        li   r18, 320
+        sub  r17, r18, r17
+        add  r16, r16, r17
+        ldx.8 r0, r20, r16
+        and  r0, r0, r39
+        ret
+
+; rpview: r1 t, r2 its end, its map the region's next loop -> each word that overwrites some of the loop's machine
+; registers gets a view without them, shared by the words that move the same ones (VIEWOF: the view + 1); r0 how
+; many views
+rpview: save r8, r15
+        mov  r8, r1
+        mov  r9, r2
+        ld.64 r10, r62, 2216
+        addi r10, r10, 1                ; the map + 1
+        mov  r1, r10
+        call rarec
+        mov  r14, r0
+        mov  r15, r1
+        addi r16, r15, 64
+        ldx.64 r11, r14, r16            ; its live registers
+        li   r12, 0                     ; its views
+        mov  r13, r8
+rv_j:   lt   r16, r9, r13
+        jnz  r16, rv_d
+        mov  r1, r13
+        call rpop
+        mov  r17, r3                    ; the classes overwritten
+        li   r30, 0                     ; moved
+        li   r31, 0
+rv_m:   shr  r16, r11, r31
+        jz   r16, rv_mv
+        li   r18, 1
+        and  r16, r16, r18
+        jz   r16, rv_mn
+        add  r16, r15, r31
+        ldx.8 r16, r14, r16
+        and  r16, r16, r39              ; its machine register's class bit
+        li   r18, 8
+        li   r19, 1
+        eq   r19, r16, r19
+        jz   r19, rv_1
+        li   r18, 1
+rv_1:   li   r19, 2
+        eq   r19, r16, r19
+        jz   r19, rv_2
+        li   r18, 2
+rv_2:   li   r19, 8
+        lt   r19, r16, r19
+        jnz  r19, rv_3
+        li   r19, 12
+        lt   r19, r16, r19
+        jz   r19, rv_3
+        li   r18, 4
+rv_3:   and  r18, r18, r17
+        jz   r18, rv_mn
+        li   r18, 1
+        shl  r18, r18, r31
+        or   r30, r30, r18
+rv_mn:  addi r31, r31, 1
+        li   r16, 64
+        lt   r16, r31, r16
+        jnz  r16, rv_m
+rv_mv:  jz   r30, rv_n
+        li   r31, 0                     ; an existing view of this loop that moves the same
+rv_f:   lt   r16, r31, r12
+        jz   r16, rv_c
+        add  r1, r10, r31
+        addi r1, r1, 1
+        call rarec
+        addi r1, r1, 64
+        ldx.64 r16, r0, r1
+        xor  r16, r16, r11
+        eq   r16, r16, r30
+        jnz  r16, rv_s
+        addi r31, r31, 1
+        jmp  rv_f
+rv_c:   add  r1, r10, r12               ; a new one: the map less the moved registers
+        addi r1, r1, 1
+        call rarec
+        mov  r20, r0
+        mov  r21, r1
+        li   r17, 0
+rv_cp:  li   r16, 192
+        lt   r16, r17, r16
+        jz   r16, rv_cm
+        add  r16, r15, r17
+        ldx.64 r18, r14, r16
+        add  r16, r21, r17
+        stx.64 r20, r18, r16
+        addi r17, r17, 8
+        jmp  rv_cp
+rv_cm:  li   r17, 0
+rv_cl:  li   r16, 64
+        lt   r16, r17, r16
+        jz   r16, rv_cx
+        shr  r16, r30, r17
+        li   r18, 1
+        and  r16, r16, r18
+        jz   r16, rv_cn
+        add  r16, r21, r17
+        stx.8 r20, r39, r16
+rv_cn:  addi r17, r17, 1
+        jmp  rv_cl
+rv_cx:  li   r16, -1
+        xor  r16, r16, r30
+        addi r17, r21, 64
+        ldx.64 r18, r20, r17
+        and  r18, r18, r16
+        stx.64 r20, r18, r17
+        addi r17, r21, 72
+        ldx.64 r18, r20, r17
+        and  r18, r18, r16
+        stx.64 r20, r18, r17
+        mov  r31, r12
+        addi r12, r12, 1
+rv_s:   ld.64 r1, r62, 2232             ; the word's view + 1: the loop's map + 1 + its place + 1
+        sub  r2, r13, r59
+        add  r3, r10, r31
+        addi r3, r3, 1
+        call put32
+rv_n:   addi r13, r13, 1
+        jmp  rv_j
+rv_d:   mov  r0, r12
+        ret
+
+.data t_rpf                     ; rpscan's ten fields: their bits in rpop's r2
+.byte 0, 1, 2, 3, 4, 5, 6, 8, 9, 10
+.data t_rps                     ; and their shifts (A 8, B 14, C 20), + 1 or + 2 in bits 6-7
+.byte 8, 72, 14, 78, 20, 84, 148, 8, 72, 20
+.data t_pool                    ; ra_plan's POOL: r8-r11, rcx, rdx, rbp, r14, r13, r12
+.byte 8, 9, 10, 11, 1, 2, 5, 14, 13, 12
+; Byte 0: bit 0 admitted, 1-3 A, B, C used as floats (ra_fuse, stage 13), 5 the clobbers depend on A's slot, 6
+; on B's. Byte 1, read: bit 0 A, 1 A+1, 2 B, 3 B+1, 4 C, 5 C+1, 6 C+2. Byte 2, written: bit 0 A, 1 A+1, 2 C.
+; Byte 3, the clobbers, low nibble with no slot, high with that slot: bit 0 rcx, 1 rdx, 2 r8-r11, 3 rbp and
+; r12-r14
+.data t_rop
+.byte 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00
+.byte 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0xFF, 0x01, 0x00, 0x00, 0xFF, 0x01, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x01, 0x04, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x33
+.byte 0x01, 0x14, 0x01, 0x33, 0x01, 0x04, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00
+.byte 0x01, 0x14, 0x01, 0x00, 0x01, 0x04, 0x01, 0x00, 0x01, 0x14, 0x01, 0x11, 0x01, 0x14, 0x01, 0x11
+.byte 0x01, 0x14, 0x01, 0x11, 0x01, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00
+.byte 0x01, 0x14, 0x01, 0x00, 0x01, 0x14, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x01, 0x04, 0x01, 0x77, 0x01, 0x04, 0x01, 0x77, 0x01, 0x04, 0x01, 0x77, 0x41, 0x04, 0x01, 0x07
+.byte 0x01, 0x05, 0x00, 0x77, 0x01, 0x05, 0x00, 0x77, 0x01, 0x05, 0x00, 0x77, 0x21, 0x05, 0x00, 0x07
+.byte 0x01, 0x14, 0x01, 0x33, 0x01, 0x1F, 0x00, 0x77, 0x01, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x41, 0x14, 0x01, 0x27, 0x21, 0x15, 0x00, 0x27, 0x00, 0x00, 0x00, 0x00, 0x41, 0x14, 0x01, 0x27
+.byte 0x41, 0x14, 0x01, 0x27, 0x41, 0x14, 0x01, 0x27, 0x21, 0x15, 0x00, 0x27, 0x21, 0x15, 0x00, 0x27
+.byte 0x21, 0x15, 0x00, 0x27, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x14, 0x01, 0x00
+.byte 0x01, 0x14, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x0F, 0x14, 0x01, 0x00, 0x0F, 0x14, 0x01, 0x00, 0x0F, 0x14, 0x01, 0x00, 0x0F, 0x14, 0x01, 0x00
+.byte 0x01, 0x04, 0x01, 0x00, 0x03, 0x04, 0x01, 0x00, 0x05, 0x04, 0x01, 0x22, 0x0D, 0x14, 0x01, 0x00
+.byte 0x0D, 0x14, 0x01, 0x00, 0x0D, 0x14, 0x01, 0x11, 0x07, 0x04, 0x01, 0x00, 0x07, 0x04, 0x01, 0x00
+.byte 0x07, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x01, 0x1C, 0x01, 0x77, 0x01, 0x1C, 0x01, 0x77, 0x01, 0x1C, 0x01, 0x77, 0x01, 0x1C, 0x01, 0x77
+.byte 0x01, 0x1C, 0x01, 0x77, 0x01, 0x3D, 0x01, 0x77, 0x01, 0x3D, 0x01, 0x77, 0x01, 0x3D, 0x03, 0x77
+.byte 0x01, 0x3D, 0x03, 0x77, 0x01, 0x7F, 0x04, 0x77, 0x01, 0x7F, 0x04, 0x77, 0x01, 0x7F, 0x00, 0x77
+.byte 0x01, 0x3F, 0x00, 0x77, 0x00, 0x00, 0x00, 0x00, 0x01, 0x15, 0x00, 0x33, 0x01, 0x1C, 0x01, 0x77
+.byte 0x01, 0x1C, 0x01, 0x77, 0x01, 0x7F, 0x04, 0x77, 0x01, 0x1F, 0x00, 0x77, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00

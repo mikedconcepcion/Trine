@@ -1,0 +1,27 @@
+; The reference r2 is written by alloc.arena, which is not native-able and therefore ENDS a region — so inside
+; the loops r2 is never written, its four compares move to the door, and each access costs the dynamic bound
+; plus one indexed mov.
+;
+; Writes four slots, then reads them all back and sums them.
+.mem 4096
+    li r1, 64               ; 64-byte object = 8 slots
+    alloc.arena r2, r1
+    li r3, 0                ; byte index
+    li r4, 4
+    li r5, 100              ; value
+wr:
+    stx.64 r2, r5, r3
+    addi r5, r5, 1
+    addi r3, r3, 8
+    addi r4, r4, -1
+    jnz r4, wr
+    li r3, 0
+    li r4, 4
+    li r6, 0                ; sum
+rd:
+    ldx.64 r7, r2, r3
+    add r6, r6, r7          ; 100 + 101 + 102 + 103 = 406
+    addi r3, r3, 8
+    addi r4, r4, -1
+    jnz r4, rd
+    halt

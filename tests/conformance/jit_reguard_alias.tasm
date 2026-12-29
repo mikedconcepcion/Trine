@@ -1,0 +1,27 @@
+; On the second pass the store at 56 through r3 = r2 overwrites that header, and the load through r4 traps gen
+; at pc 16. Compiled, the check after the switch must see the overlap and leave for the interpreter; without
+; its alias checks the JIT would run all four passes and halt.
+.mem 65536
+li r1, 16
+alloc.pool r4, r1           ; payload 65520, header 65512
+li r1, 64
+alloc.pool r5, r1           ; payload 65448, header 65440
+ldc r9, 274877972481        ; 1 | 1 << 16 | 64 << 32: gen 1, epoch 1, size 64, pool
+st.64 r5, r9, 0             ; the fake header, at 65448
+addi r2, r5, 8              ; r2: offset 65456, length 64, gen 1
+alloc.pool r6, r1           ; D, 64 bytes: payload 65376; ends the region
+xor r13, r6, r2             ; D ^ r2 = 65376 ^ 65456 = 208
+mov r3, r6                  ; r3 = D
+ldc r9, 2147483648          ; stored: generation 0 where it lands on a header
+li r12, 56
+li r14, 0
+li r10, 0                   ; i
+li r11, 4                   ; n
+loop:
+stx.64 r3, r9, r12          ; pc 15: r3[56]; D's 56 is its last word, r2's is 65512
+ldx.64 r8, r4, r14          ; pc 16: traps gen on the second pass; steps 15 + 6 + 2 = 23
+xor r3, r3, r13             ; D <-> r2
+addi r10, r10, 1
+lt r1, r10, r11
+jnz r1, loop
+halt

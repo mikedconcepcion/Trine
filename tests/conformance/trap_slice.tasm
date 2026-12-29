@@ -1,0 +1,7 @@
+; slice can only shrink
+.mem 4096
+    li r1, 16
+    alloc.arena r2, r1
+    li r3, 32
+    slice r4, r2, r3
+    halt

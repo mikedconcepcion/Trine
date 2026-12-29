@@ -1,0 +1,70 @@
+;;needs float
+; binary32 and the square root: f2s, s2f, fsqrt. Every result printed as its bits, as a signed integer.
+;
+;   f2s  1                          0x3FF0000000000000 -> 0x3F800000  1065353216              r20
+;   f2s  1 + 2^-24 (a tie)          0x3FF0000010000000 -> to even, 1  1065353216              r21
+;   f2s  1 + 3 x 2^-24 (a tie)      0x3FF0000030000000 -> to even     1065353218              r22
+;   f2s  1 + 2^-24 + 2^-40          0x3FF0000010001000 -> up          1065353217              r23
+;   f2s  3.5e38                     0x47F074F8C4D3CD7B -> +inf        2139095040              r24
+;   f2s  1e-45                      0x3696D601AD376AB9 -> 2^-149      1                       r25
+;   f2s  2^-150 (a tie with 0)      0x3690000000000000 -> to even, 0  0 (not printed)         r26
+;   f2s  -0                         0x8000000000000000 -> 0x80000000  2147483648              r27
+;   f2s  a NaN with a payload       0x7FF0000000000001 -> 0x7FC00000  2143289344              r28
+;   s2f  0x00000001                 2^-149             -> 0x36A0000000000000  3936146074321813504   r29
+;   s2f  0x7F7FFFFF                 the largest        -> 0x47EFFFFFE0000000  5183643170566569984   r30
+;   s2f  0xFF800000                 -inf               -> 0xFFF0000000000000  -4503599627370496     r31
+;   s2f  0x7FC00001                 a NaN              -> canonical           9221120237041090560   r32
+;   s2f  0xFFFFFFFF3F800000         the upper bits ignored -> 1               4607182418800017408   r33
+;   fsqrt 2                                             -> 0x3FF6A09E667F3BCD  4609047870845172685   r34
+;   fsqrt 0.25                                          -> 0.5                 4602678819172646912   r35
+;   fsqrt -0                                            -> -0                  -9223372036854775808  r36
+;   fsqrt -1                                            -> canonical NaN       9221120237041090560   r37
+;   fsqrt +inf                                          -> +inf                9218868437227405312   r38
+;   fsqrt 2^-1074 (the least subnormal)                 -> 2^-537 exactly      2188749418902061056   r39
+;
+; A narrowing that truncated would give 1065353216 for r23, 2139095039 for r24 and 0 for r25.
+.mem 65536
+.entry main
+main:
+    ldc r1, 0x3FF0000000000000
+    f2s r20, r1
+    ldc r1, 0x3FF0000010000000
+    f2s r21, r1
+    ldc r1, 0x3FF0000030000000
+    f2s r22, r1
+    ldc r1, 0x3FF0000010001000
+    f2s r23, r1
+    ldc r1, 0x47F074F8C4D3CD7B
+    f2s r24, r1
+    ldc r1, 0x3696D601AD376AB9
+    f2s r25, r1
+    ldc r1, 0x3690000000000000
+    f2s r26, r1
+    ldc r1, 0x8000000000000000
+    f2s r27, r1
+    ldc r1, 0x7FF0000000000001
+    f2s r28, r1
+    li  r1, 1
+    s2f r29, r1
+    ldc r1, 0x7F7FFFFF
+    s2f r30, r1
+    ldc r1, 0xFF800000
+    s2f r31, r1
+    ldc r1, 0x7FC00001
+    s2f r32, r1
+    ldc r1, 0xFFFFFFFF3F800000
+    s2f r33, r1
+    ldc r1, 0x4000000000000000
+    fsqrt r34, r1
+    ldc r1, 0x3FD0000000000000
+    fsqrt r35, r1
+    ldc r1, 0x8000000000000000
+    fsqrt r36, r1
+    ldc r1, 0xBFF0000000000000
+    fsqrt r37, r1
+    ldc r1, 0x7FF0000000000000
+    fsqrt r38, r1
+    li  r1, 1
+    fsqrt r39, r1
+    li  r1, 0
+    halt

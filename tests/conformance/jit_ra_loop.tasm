@@ -1,0 +1,39 @@
+; an innermost loop whose values live in machine registers: fifteen live guest registers, more
+; than there are machine registers for them (ten, in a region with no memory access), accumulators, invariants, a
+; branch inside the loop (odd or even), a `break` out of it on a late pass, and values used after it. Every one
+; the loop writes must be back in the register file when it is left. At 364 steps tests/test_budget.c stops it at
+; every step, inside the loop too, and resumes it.
+.mem 4096
+        li   r1, 0               ; i
+        li   r2, 30              ; n (never reached: the loop breaks at 25)
+        li   r3, 0               ; sum of i
+        li   r4, 1               ; h = h * 31 + (i xor 3)
+        li   r5, 3
+        li   r6, 7
+        li   r7, 0               ; odd count
+        li   r8, 0               ; even sum
+        li   r9, 25              ; break here
+        li   r12, 31
+        li   r13, 1
+        li   r15, 0              ; sum of 7i over the evens
+loop:   add  r3, r3, r1
+        mul  r4, r4, r12
+        xor  r10, r1, r5
+        add  r4, r4, r10
+        and  r11, r1, r13
+        jz   r11, even
+        addi r7, r7, 1
+        jmp  next
+even:   add  r8, r8, r1
+        mul  r14, r1, r6
+        add  r15, r15, r14
+next:   eq   r11, r1, r9
+        jnz  r11, out            ; break: leaves the loop by a branch
+        addi r1, r1, 1
+        lt   r11, r1, r2
+        jnz  r11, loop
+        li   r16, 999            ; never runs
+out:    add  r17, r3, r7         ; the loop's values, after it
+        add  r17, r17, r8
+        add  r17, r17, r15
+        halt

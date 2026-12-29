@@ -1,0 +1,5 @@
+;;flags --replies 0
+; host as the last instruction: resuming runs into the loader's
+; sentinel, which traps pc-overrun and counts a step, as falling off does.
+        li   r1, 1                 ; pc 0
+        host 3                     ; pc 1; resume at pc 2 = the sentinel

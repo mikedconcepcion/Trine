@@ -1,0 +1,27 @@
+; INITIALISATION, the pool half -- and the sharper of the two.
+;
+; A freed pool block goes on a free list whose LINK IS STORED IN THE PAYLOAD.
+;
+; Two blocks are allocated, filled, and freed in an order that guarantees the
+; free list is non-empty and linked before the reallocation.
+.mem 4096
+.entry main
+main:
+    li r1, 64
+    alloc.pool r2, r1
+    alloc.pool r3, r1
+    ldc r4, 6510615555426900570   ; 0x5A5A5A5A5A5A5A5A
+    st.64 r2, r4, 0
+    st.64 r2, r4, 8
+    st.64 r3, r4, 0
+    st.64 r3, r4, 8
+
+    free r2
+    free r3                        ; the newest; the free blocks link to each other
+
+    li r1, 64
+    alloc.pool r5, r1              ; gets r2's block, the oldest, whose
+                                   ; payload still holds the link to r3's
+    ld.64 r10, r5, 0
+    ld.64 r11, r5, 8
+    halt

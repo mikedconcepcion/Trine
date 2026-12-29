@@ -1,0 +1,6 @@
+; trap_callx_depth.tasm at a host's depth of 3,000 (trine run --depth 3000): the li, 3,000 calls that
+; push, then the one that traps: 3,002 steps.
+;;flags --depth 3000
+.func f
+        li   r1, 0
+f:      callx r1                   ; pc 1: calls itself until the stack is full

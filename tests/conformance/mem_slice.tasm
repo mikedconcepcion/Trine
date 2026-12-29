@@ -1,0 +1,13 @@
+; slice narrows the length only — the reference keeps pointing at its object,
+; which is what keeps `off-8` finding its own header
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    li r3, 100
+    st.64 r2, r3, 16
+    ld.64 r4, r2, 16
+    rlen r5, r2
+    li r6, 8
+    slice r7, r2, r6
+    rlen r8, r7
+    halt

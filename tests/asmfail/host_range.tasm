@@ -1,0 +1,3 @@
+; host K takes the same 0..262143 as trap K
+        host 262144
+        halt

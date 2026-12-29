@@ -1,0 +1,311 @@
+; src/exe/kdump.tasm: K, the runtime inside a Trine executable. The program P runs
+; first; the stub then writes how P stopped into K's SECOND data item, k_st, and runs K. This form, for a program with
+; no host request, ends the run as `trine run` (src/main.c) does: built with --dump, the dump on standard output;
+; otherwise, on a trap, "trine: trap N (name) at pc X" on standard error. It halts with r1 the exit status `trine
+; run` gives: 0 when P halted, 2 on a trap. If P stopped with no trap, compiled code handed back to an interpreter
+; that is not there: K says so on standard error and exits with 4. K writes with kput: WriteFile, or Linux's write,
+; called through the stub. With khost.tasm joined after it, K answers P's requests first (kend is where
+; that form ends).
+;
+; k_st: +0 P's stop pc   +8 its trap, as the context held it (0xFFFF: it halted)   +16 the trap's code
+;   +24 its steps   +32 its 64 registers
+; k_cfg, K's FIRST item (the pool's top, so the builder leaves its unused tail out of the file), written
+;   by the builder: +0 flags (1 the dump, 2 the standard host, 4 replies, 8 Linux)   +8 the grants (stdhost.h's
+;   bits)   +16 RANDOM's seed   +24 P's memory less 8   +32 the replies' count   +40 the replies, 8 bytes each (at
+;   most 123)   +1024 the directories granted (at most 16)   +1032 each: 1 if writable, its path's length (2
+;   bytes), its path (1 to 1,023 bytes)
+; Registers: r8 the trap   r9, r10 the register loop   r40 k_st   r41 the digits (32 bytes)   r43 the output
+;   (4 KiB)   r44 its length   r58 K's memory's address   r59 P's   r60 a system call's out-value (16 bytes)
+;   r61 8 on Linux, else 0   r62 r60's address; the helpers use r1-r6 and r16-r27.
+.mem 65536
+.entry kmain
+
+.data k_cfg
+.zero 17448
+.data k_st
+.zero 544
+.data k_names
+.ascii "none user div-by-zero div-overflow call-depth ret-empty pc-overrun step-budget bad-opcode span gen epoch "
+.ascii "alloc slice free verb verb-alias float-domain save func host interrupt readonly"
+.data k_unknown
+.ascii "unknown"
+.data k_trap
+.ascii "trap "
+.data k_code
+.ascii "code "
+.data k_pc
+.ascii "pc "
+.data k_steps
+.ascii "steps "
+.data k_back
+.ascii "trine executable: compiled code handed back at pc "
+.data k_tmsg
+.ascii "trine: trap "
+.data k_atpc
+.ascii ") at pc "
+
+kmain:  call kinit
+kend:   ld.64 r8, r40, 8
+        ldc  r16, 0xFFFF
+        ne   r17, r8, r16
+        jnz  r17, km_1
+        li   r8, 0                      ; TRINE_JIT_HALT: the program halted
+        jmp  km_2
+km_1:   jnz  r8, km_2
+        ldd  r1, k_back                 ; no trap and no halt: nothing here can go on
+        call puts
+        ld.64 r1, r40, 0
+        call putu
+        li   r1, 10
+        call putc
+        li   r1, 2
+        call flush
+        li   r1, 4
+        halt
+km_2:   ldd  r9, k_cfg                  ; built without --dump: a trap's message, or nothing
+        ld.64 r9, r9, 0
+        li   r16, 1
+        and  r9, r9, r16
+        jnz  r9, km_d
+        jz   r8, km_x
+        ldd  r1, k_tmsg
+        call puts
+        mov  r1, r8
+        call putu
+        li   r1, 32
+        call putc
+        li   r1, 40                     ; '('
+        call putc
+        mov  r1, r8
+        call putname
+        ldd  r1, k_atpc
+        call puts
+        ld.64 r1, r40, 0
+        call putu
+        li   r1, 10
+        call putc
+        li   r1, 2
+        call flush
+        jmp  km_x
+km_d:   ldd  r1, k_trap
+        call puts
+        mov  r1, r8
+        call putu
+        li   r1, 32
+        call putc
+        mov  r1, r8
+        call putname
+        li   r1, 10
+        call putc
+        li   r16, 1                     ; a user trap's or a host request's code
+        eq   r17, r8, r16
+        li   r16, 20
+        eq   r18, r8, r16
+        or   r17, r17, r18
+        jz   r17, km_3
+        ldd  r1, k_code
+        call puts
+        ld.64 r1, r40, 16
+        call putd
+        li   r1, 10
+        call putc
+km_3:   ldd  r1, k_pc
+        call puts
+        ld.64 r1, r40, 0
+        call putu
+        li   r1, 10
+        call putc
+        ldd  r1, k_steps
+        call puts
+        ld.64 r1, r40, 24
+        call putu
+        li   r1, 10
+        call putc
+        li   r9, 0                      ; every register that is not 0
+km_r:   li   r16, 64
+        lt   r17, r9, r16
+        jz   r17, km_e
+        li   r16, 3
+        shl  r17, r9, r16
+        addi r17, r17, 32
+        ldx.64 r10, r40, r17
+        jz   r10, km_n
+        li   r1, 114                    ; 'r'
+        call putc
+        mov  r1, r9
+        call putu
+        li   r1, 32
+        call putc
+        mov  r1, r10
+        call putd
+        li   r1, 10
+        call putc
+km_n:   addi r9, r9, 1
+        jmp  km_r
+km_e:   mov  r9, r44                    ; the dump's last bytes
+        li   r1, 1
+        call flush
+        jnz  r8, km_x
+        ne   r1, r0, r9                 ; ctl:KDUMP  P halted: 1 when they did not arrive (contract C9:
+        halt                            ; `trine run --dump` ends so), else 0
+km_x:   li   r16, 0                     ; trine run's status: 0, or 2 on a trap
+        ne   r1, r8, r16
+        add  r1, r1, r1
+        halt
+
+; kinit: r40 k_st, the output (r43, r44) and the digits' room (r41).
+kinit:  ldd  r40, k_st
+        li   r1, 4096
+        alloc.arena r43, r1
+        li   r1, 32
+        alloc.arena r41, r1
+        li   r44, 0
+        li   r1, 0                      ; the spaces' addresses (the stub's BASE): K's memory, P's
+        host 8
+        mov  r58, r0
+        li   r1, 1
+        host 8
+        mov  r59, r0
+        li   r1, 16
+        alloc.arena r60, r1
+        ldc  r16, 0xFFFFFFFF
+        and  r62, r60, r16
+        add  r62, r62, r58
+        ldd  r16, k_cfg
+        ld.64 r61, r16, 0
+        li   r16, 8
+        and  r61, r61, r16
+        ret
+; kput: r3 bytes at the address r2 to standard output (r1 1) or standard error (r1 2) -> r0 how many were written,
+; or below 0: -GetLastError() after one WriteFile, or on Linux -errno (or 0) from the write that failed, writing
+; until all is out. Uses r1-r6, r16-r17, r24-r27.
+kput:   jnz  r61, kp_lx
+        mov  r24, r2
+        mov  r25, r3
+        li   r2, -10
+        sub  r2, r2, r1                 ; -11 standard output, -12 standard error
+        li   r1, 0                      ; CALL GetStdHandle
+        host 7
+        mov  r2, r0
+        mov  r3, r24
+        mov  r4, r25
+        mov  r5, r62
+        li   r6, 0
+        li   r1, 1                      ; CALL WriteFile
+        host 7
+        ldc  r16, 0xFFFFFFFF            ; a BOOL: eax's 32 bits only
+        and  r17, r0, r16
+        jz   r17, kp_e
+        ld.32 r0, r60, 0
+        and  r0, r0, r16
+        ret
+kp_e:   li   r0, 0
+        sub  r0, r0, r1
+        ret
+kp_lx:  mov  r24, r1
+        mov  r25, r2
+        mov  r26, r3
+        li   r27, 0
+kp_l:   lt   r17, r27, r26
+        jz   r17, kp_d
+        li   r1, 1                      ; SYS write
+        mov  r2, r24
+        add  r3, r25, r27
+        sub  r4, r26, r27
+        host 7
+        li   r16, 0
+        lt   r17, r16, r0
+        jz   r17, kp_r
+        add  r27, r27, r0
+        jmp  kp_l
+kp_d:   mov  r0, r27
+kp_r:   ret
+; putc: r1 a byte appended to the output. Uses r16.
+putc:   stx.8 r43, r1, r44
+        addi r44, r44, 1
+        ret
+; puts: r1 a data item, all its bytes appended. Uses r16-r19.
+puts:   mov  r18, r1
+        rlen r19, r18
+        li   r16, 0
+ps_lp:  lt   r17, r16, r19
+        jz   r17, ps_e
+        ldx.8 r1, r18, r16
+        stx.8 r43, r1, r44
+        addi r44, r44, 1
+        addi r16, r16, 1
+        jmp  ps_lp
+ps_e:   ret
+; putu: r1 as an unsigned 64-bit number in decimal. Uses r16-r23.
+putu:   li   r20, 0                     ; the digits made, last first, in r41
+        li   r21, 10
+        li   r16, 0
+        lt   r17, r1, r16
+        jz   r17, pu_lp
+        li   r16, 1                     ; 2^63 and above: the first digit by halving, so the division is signed-safe
+        shr  r22, r1, r16
+        li   r16, 5
+        div  r22, r22, r16
+        mul  r23, r22, r21
+        sub  r23, r1, r23
+        addi r23, r23, 48
+        stx.8 r41, r23, r20
+        addi r20, r20, 1
+        mov  r1, r22
+pu_lp:  mod  r22, r1, r21
+        div  r1, r1, r21
+        addi r22, r22, 48
+        stx.8 r41, r22, r20
+        addi r20, r20, 1
+        jnz  r1, pu_lp
+pu_out: addi r20, r20, -1
+        ldx.8 r22, r41, r20
+        stx.8 r43, r22, r44
+        addi r44, r44, 1
+        jnz  r20, pu_out
+        ret
+; putd: r1 as a signed 64-bit number in decimal. Uses r16-r24.
+putd:   li   r16, 0
+        lt   r17, r1, r16
+        jz   r17, putu
+        mov  r24, r1
+        li   r1, 45                     ; '-'
+        call putc
+        neg  r1, r24                    ; the least number stays itself, and putu reads it unsigned: 2^63
+        jmp  putu
+; putname: r1 a trap's number, its name appended ("unknown" past the last). Uses r16-r27.
+putname:
+        li   r16, 23
+        ltu  r17, r1, r16
+        jnz  r17, pn_1
+        ldd  r1, k_unknown
+        jmp  puts
+pn_1:   ldd  r24, k_names
+        rlen r25, r24
+        li   r26, 0
+        li   r27, 32
+pn_s:   jz   r1, pn_p                   ; past r1 names
+pn_k:   ldx.8 r16, r24, r26
+        addi r26, r26, 1
+        ne   r17, r16, r27
+        jnz  r17, pn_k
+        addi r1, r1, -1
+        jmp  pn_s
+pn_p:   lt   r17, r26, r25
+        jz   r17, pn_e
+        ldx.8 r16, r24, r26
+        eq   r17, r16, r27
+        jnz  r17, pn_e
+        stx.8 r43, r16, r44
+        addi r44, r44, 1
+        addi r26, r26, 1
+        jmp  pn_p
+pn_e:   ret
+; flush: the output written to r1 (1 standard output, 2 standard error), from K's memory (r4 0), and emptied.
+flush:  ldc  r16, 0xFFFFFFFF
+        and  r2, r43, r16
+        add  r2, r2, r58
+        mov  r3, r44
+        call kput
+        li   r44, 0
+        ret

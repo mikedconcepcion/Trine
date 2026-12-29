@@ -1,0 +1,779 @@
+; src/exe/load.tasm: the image loader, src/image.c in Trine (stage 1).
+;
+;   load_image  r1 the image's bytes (a chunk directory: lib/chunk.tasm), r2 how many, r3 1 if the engine has
+;               floating point -> r0 0 and the image in the registers below, or 1 and src/image.c's message in MB
+;               (ML bytes)
+;
+; It makes src/image.c's checks in its order and refuses with its messages, to the letter. The image's parts are
+; chunk directories in the layout the JIT's IN reads (src/jit/main.tasm). Joined with a driver (lmain.tasm, or the
+; builder), lmsg.tasm (its helpers and messages), optab.tasm and lib/chunk.tasm.
+;
+; Registers: r0 a result, r1-r7 arguments, r8-r15 kept by whoever saves them, r16-r31 scratch (lib/chunk.tasm uses
+; r0-r7 and r16-r18).
+;   r32 where the sections start   r40 LS, the state below   r41 IN the bytes   r42 NB how many   r43 MB the message
+;   (1 KiB)   r44 ML its length   r45 FL floating point   r46 n_code   r47 n_consts   r48 n_data   r49 entry
+;   r50 n_mem   r51 n_items   r52 n_funcs   r53 n_sec (the sections' bytes)   r54 flags   r55 CODE (n_code + 1
+;   words, the sentinel 0xFF last)   r56 CONST (8 bytes each)   r57 FUNCS (words)   r58 ISIZE (words)   r59 DATA
+;   r60 EXPC (each export's word)   r61 EXOFF (its name's offset in NAMES)   r62 NAMES (each name, then a NUL)
+;   r63 n_exports
+; LS (128 bytes): +0..+32 fmt's arguments   +40 digits (24 bytes)   +64 the exports' hash table   +72 its mask
+
+load_image:
+        save r8, r15
+        mov  r41, r1
+        mov  r42, r2
+        mov  r45, r3
+        li   r44, 0
+        li   r53, 0
+        li   r60, 0
+        li   r61, 0
+        li   r62, 0
+        li   r63, 0
+        li   r16, 40                    ; --- the header's presence and identity ---
+        ltu  r17, r42, r16
+        jz   r17, ld_1
+        ldd  r1, f_trunc
+        mov  r2, r42
+        li   r3, 40
+        jmp  ld_failf
+ld_1:   li   r1, 0
+        call rd32
+        ldc  r16, 0x304E5254
+        eq   r17, r0, r16
+        jnz  r17, ld_2
+        ldd  r1, f_magic
+        mov  r2, r0
+        jmp  ld_failf
+ld_2:   li   r1, 4
+        call rd32
+        li   r16, 65535
+        and  r8, r0, r16                ; the version
+        li   r16, 16
+        shr  r54, r0, r16               ; the flags
+        li   r16, 4
+        eq   r17, r8, r16
+        jnz  r17, ld_3
+        ldd  r1, f_version
+        mov  r2, r8
+        li   r3, 4
+        jmp  ld_failf
+ld_3:   li   r16, -2                    ; bit 0 (sections) is the only flag
+        and  r2, r54, r16
+        jz   r2, ld_4
+        ldd  r1, f_flags
+        jmp  ld_failf
+ld_4:   li   r1, 8
+        call rd32
+        mov  r46, r0
+        li   r1, 12
+        call rd32
+        mov  r47, r0
+        li   r1, 16
+        call rd32
+        mov  r48, r0
+        li   r1, 20
+        call rd32
+        mov  r49, r0
+        li   r1, 24
+        call rd32
+        mov  r50, r0
+        li   r1, 28
+        call rd32
+        mov  r51, r0
+        li   r1, 32
+        call rd32
+        mov  r52, r0
+        li   r1, 36
+        call rd32
+        mov  r8, r0                     ; the reserved word
+        li   r16, 1
+        and  r17, r54, r16
+        jz   r17, ld_5
+        li   r16, 8                     ; sections follow: the word is their bytes
+        lt   r17, r8, r16
+        ldc  r16, 16777216
+        lt   r18, r16, r8
+        or   r17, r17, r18
+        jz   r17, ld_4b
+        ldd  r1, f_secs
+        mov  r2, r8
+        ldc  r3, 16777216
+        jmp  ld_failf
+ld_4b:  mov  r53, r8
+        jmp  ld_6
+ld_5:   jz   r8, ld_6
+        ldd  r1, f_rsvd
+        mov  r2, r8
+        jmp  ld_failf
+ld_6:   li   r16, 64                    ; the memory
+        lt   r17, r50, r16
+        ldc  r16, 2147483648
+        lt   r18, r16, r50
+        or   r17, r17, r18
+        jz   r17, ld_7
+        ldd  r1, f_mem
+        mov  r2, r50
+        ldc  r3, 2147483648
+        jmp  ld_failf
+ld_7:   li   r16, 7
+        and  r17, r50, r16
+        jz   r17, ld_8
+        ldd  r1, f_mem8
+        mov  r2, r50
+        jmp  ld_failf
+ld_8:   jnz  r46, ld_9                  ; --- the counts, bounded before any arithmetic uses them ---
+        ldd  r1, f_empty
+        jmp  ld_failf
+ld_9:   ldc  r16, 16777216
+        lt   r17, r16, r46
+        jz   r17, ld_10
+        ldd  r1, f_code
+        mov  r2, r46
+        mov  r3, r16
+        jmp  ld_failf
+ld_10:  ldc  r16, 262144
+        lt   r17, r16, r47
+        jz   r17, ld_11
+        ldd  r1, f_consts
+        mov  r2, r47
+        mov  r3, r16
+        jmp  ld_failf
+ld_11:  lt   r17, r16, r51
+        jz   r17, ld_12
+        ldd  r1, f_items
+        mov  r2, r51
+        mov  r3, r16
+        jmp  ld_failf
+ld_12:  ldc  r16, 16777216
+        lt   r17, r16, r52
+        jz   r17, ld_13
+        ldd  r1, f_funcs
+        mov  r2, r52
+        mov  r3, r16
+        jmp  ld_failf
+ld_13:  ldc  r16, 2147483648
+        lt   r17, r16, r48
+        jz   r17, ld_14
+        ldd  r1, f_data
+        mov  r2, r48
+        mov  r3, r16
+        jmp  ld_failf
+ld_14:  li   r16, 0
+        eq   r17, r51, r16
+        eq   r18, r48, r16
+        eq   r17, r17, r18
+        jnz  r17, ld_15
+        ldd  r1, f_dataitems
+        mov  r2, r51
+        mov  r3, r48
+        jmp  ld_failf
+ld_15:  li   r16, 2                     ; the exact size: 40 + 4 n_code + 8 n_consts + 4 n_funcs + 4 n_items + ...
+        shl  r8, r46, r16
+        addi r8, r8, 40
+        li   r16, 3
+        shl  r17, r47, r16
+        add  r8, r8, r17
+        li   r16, 2
+        shl  r17, r52, r16
+        add  r8, r8, r17
+        shl  r17, r51, r16
+        add  r8, r8, r17
+        add  r8, r8, r48
+        add  r8, r8, r53
+        eq   r17, r8, r42
+        jnz  r17, ld_16
+        ldd  r1, f_size
+        mov  r2, r8
+        mov  r3, r42
+        jmp  ld_failf
+ld_16:  lt   r17, r49, r46
+        jnz  r17, ld_17
+        ldd  r1, f_entry
+        mov  r2, r49
+        mov  r3, r46
+        jmp  ld_failf
+ld_17:  addi r1, r46, 1                 ; --- the parts, copied out ---
+        li   r16, 2
+        shl  r1, r1, r16
+        call ch_new
+        mov  r55, r0
+        li   r16, 3
+        shl  r1, r47, r16
+        call ch_new
+        mov  r56, r0
+        li   r16, 2
+        shl  r1, r52, r16
+        call ch_new
+        mov  r57, r0
+        li   r16, 2
+        shl  r1, r51, r16
+        call ch_new
+        mov  r58, r0
+        mov  r1, r48
+        call ch_new
+        mov  r59, r0
+        li   r8, 40                     ; where each part starts
+        mov  r1, r55
+        li   r2, 0
+        mov  r3, r8
+        li   r16, 2
+        shl  r4, r46, r16
+        add  r8, r8, r4
+        call cpy
+        mov  r1, r56
+        li   r2, 0
+        mov  r3, r8
+        li   r16, 3
+        shl  r4, r47, r16
+        add  r8, r8, r4
+        call cpy
+        mov  r9, r8                     ; the function table's place
+        mov  r1, r57
+        li   r2, 0
+        mov  r3, r8
+        li   r16, 2
+        shl  r4, r52, r16
+        add  r8, r8, r4
+        call cpy
+        mov  r10, r8                    ; the item sizes' place
+        mov  r1, r58
+        li   r2, 0
+        mov  r3, r8
+        li   r16, 2
+        shl  r4, r51, r16
+        add  r8, r8, r4
+        call cpy
+        mov  r1, r59
+        li   r2, 0
+        mov  r3, r8
+        mov  r4, r48
+        add  r8, r8, r4
+        call cpy
+        mov  r32, r8                    ; the sections
+        mov  r1, r55                    ; the sentinel
+        mov  r2, r46
+        li   r3, 255
+        call ch_put32
+        li   r8, 0                      ; --- every function-table entry in the code ---
+ld_fn:  lt   r17, r8, r52
+        jz   r17, ld_it0
+        li   r16, 2
+        shl  r1, r8, r16
+        add  r1, r1, r9
+        call rd32
+        lt   r17, r0, r46
+        jnz  r17, ld_fn1
+        ldd  r1, f_func
+        mov  r2, r8
+        mov  r3, r0
+        mov  r4, r46
+        jmp  ld_failf
+ld_fn1: addi r8, r8, 1
+        jmp  ld_fn
+ld_it0: li   r8, 0                      ; --- each item a legal size; together the data, in the memory ---
+        li   r11, 0                     ; the sum
+        li   r12, 0                     ; the pool they take
+ld_it:  lt   r17, r8, r51
+        jz   r17, ld_it2
+        li   r16, 2
+        shl  r1, r8, r16
+        add  r1, r1, r10
+        call rd32
+        li   r16, 65534
+        lt   r17, r16, r0
+        li   r16, 0
+        eq   r18, r0, r16
+        or   r17, r17, r18
+        jz   r17, ld_it1
+        ldd  r1, f_item
+        mov  r2, r8
+        mov  r3, r0
+        li   r4, 65534
+        jmp  ld_failf
+ld_it1: add  r11, r11, r0
+        addi r0, r0, 15
+        li   r16, -16
+        and  r0, r0, r16
+        addi r0, r0, 8
+        add  r12, r12, r0
+        addi r8, r8, 1
+        jmp  ld_it
+ld_it2: eq   r17, r11, r48
+        jnz  r17, ld_it3
+        ldd  r1, f_total
+        mov  r2, r11
+        mov  r3, r48
+        jmp  ld_failf
+ld_it3: leu  r17, r12, r50
+        jnz  r17, ld_w0
+        ldd  r1, f_pool
+        mov  r2, r12
+        mov  r3, r50
+        jmp  ld_failf
+ld_w0:  li   r8, 0                      ; --- each instruction proved ---
+        ldd  r14, x_opf
+        ldd  r15, x_opk
+ld_w:   lt   r17, r8, r46
+        jz   r17, ld_sec
+        li   r16, 2
+        shl  r1, r8, r16
+        addi r1, r1, 40
+        call rd32
+        mov  r9, r0                     ; w
+        li   r16, 255
+        and  r10, r9, r16               ; op
+        ldx.8 r11, r14, r10             ; its form
+        jnz  r11, ld_w1
+        ldd  r1, f_unassigned
+        mov  r2, r8
+        mov  r3, r10
+        jmp  ld_failf
+ld_w1:  ldx.8 r12, r15, r10             ; its checks
+        jnz  r45, ld_w2
+        li   r16, 16
+        and  r17, r12, r16
+        jz   r17, ld_w2
+        ldd  r1, f_float
+        mov  r2, r8
+        mov  r3, r10
+        jmp  ld_failf
+ld_w2:  ldd  r16, t_fmask               ; bits the form does not use
+        li   r17, 2
+        shl  r17, r11, r17
+        ldx.32 r16, r16, r17
+        ldc  r17, 0xFFFFFFFF
+        xor  r16, r16, r17
+        and  r16, r16, r17
+        and  r4, r9, r16
+        jz   r4, ld_w3
+        ldd  r1, f_reserved
+        mov  r2, r8
+        mov  r3, r10
+        jmp  ld_failf
+ld_w3:  li   r16, 8                     ; a target, relative to this word
+        eq   r17, r11, r16
+        li   r16, 9
+        eq   r18, r11, r16
+        or   r17, r17, r18
+        jz   r17, ld_w4
+        li   r16, 14
+        shr  r4, r9, r16
+        ldc  r16, 0x20000
+        xor  r4, r4, r16
+        sub  r4, r4, r16
+        add  r4, r4, r8
+        li   r16, 0
+        lt   r17, r4, r16
+        lt   r18, r4, r46
+        li   r16, 1
+        xor  r18, r18, r16
+        or   r17, r17, r18
+        jz   r17, ld_w4
+        ldd  r1, f_target
+        mov  r2, r8
+        mov  r3, r10
+        mov  r5, r46
+        jmp  ld_failf
+ld_w4:  li   r16, 8                     ; the register fields
+        shr  r3, r9, r16
+        li   r16, 63
+        and  r3, r3, r16                ; A
+        li   r16, 14
+        shr  r4, r9, r16
+        li   r16, 63
+        and  r4, r4, r16                ; B
+        li   r16, 20
+        shr  r5, r9, r16
+        li   r16, 63
+        and  r5, r5, r16                ; C
+        li   r16, 15
+        and  r17, r12, r16
+        jz   r17, ld_w9
+        li   r19, 62
+        li   r20, 61
+        li   r16, 1
+        ne   r18, r17, r16
+        jnz  r18, ld_wc
+        lt   r18, r4, r3                ; save: rA..rB not empty
+        jz   r18, ld_w9
+        ldd  r1, f_save                 ; r3 A, r4 B
+        mov  r2, r8
+        jmp  ld_failf
+ld_wc:  li   r16, 2
+        ne   r18, r17, r16
+        jnz  r18, ld_ws
+        lt   r18, r19, r3               ; copy: the pairs rA and rB
+        lt   r21, r19, r4
+        or   r18, r18, r21
+        jz   r18, ld_w9
+        ldd  r1, f_copy
+        mov  r2, r8
+        jmp  ld_failf
+ld_ws:  li   r16, 3
+        ne   r18, r17, r16
+        jnz  r18, ld_wm
+        lt   r18, r19, r4               ; a span reduction: the pair rB
+        jz   r18, ld_w9
+        ldd  r1, f_pair2
+        jmp  ld_wf
+ld_wm:  li   r16, 9
+        ne   r18, r17, r16
+        jnz  r18, ld_wv
+        li   r16, 60                    ; vgroup: four registers from each operand
+        lt   r18, r16, r3
+        lt   r21, r16, r4
+        or   r18, r18, r21
+        lt   r21, r16, r5
+        or   r18, r18, r21
+        jz   r18, ld_w9
+        ldd  r1, f_four
+        jmp  ld_wf
+ld_wv:  lt   r18, r19, r3               ; vmap, vzip, vsel: two pairs and a triple (vzip: three pairs)
+        lt   r21, r19, r4
+        or   r18, r18, r21
+        li   r16, 5
+        eq   r21, r17, r16
+        add  r22, r20, r21              ; C's bound: 61, or 62 for vzip
+        lt   r21, r22, r5
+        or   r18, r18, r21
+        li   r16, 7
+        lt   r21, r17, r16
+        jz   r21, ld_wd
+        jz   r18, ld_w9
+        ldd  r1, f_triple
+        jmp  ld_wf
+ld_wd:  lt   r18, r19, r4               ; the dot products: the pairs rB and rC, and rA for vdot2
+        lt   r21, r19, r5
+        or   r18, r18, r21
+        li   r16, 8
+        eq   r21, r17, r16
+        lt   r22, r19, r3
+        and  r21, r21, r22
+        or   r18, r18, r21
+        jz   r18, ld_w9
+        ldd  r1, f_dot
+ld_wf:  mov  r6, r5                     ; "word %u: %s r%u, r%u[, r%u] ..."
+        mov  r5, r4
+        mov  r4, r3
+        mov  r3, r10
+        mov  r2, r8
+        jmp  ld_failf
+ld_w9:  li   r16, 14                    ; ldd and ldc: their indices
+        shr  r3, r9, r16
+        li   r16, 12
+        ne   r17, r11, r16
+        jnz  r17, ld_wk
+        lt   r17, r3, r51
+        jnz  r17, ld_wn
+        ldd  r1, f_ldd
+        mov  r2, r8
+        mov  r4, r51
+        jmp  ld_failf
+ld_wk:  li   r16, 10
+        ne   r17, r11, r16
+        jnz  r17, ld_wn
+        lt   r17, r3, r47
+        jnz  r17, ld_wn
+        ldd  r1, f_ldc
+        mov  r2, r8
+        mov  r4, r47
+        jmp  ld_failf
+ld_wn:  addi r8, r8, 1
+        jmp  ld_w
+ld_sec: jz   r53, ld_ok                 ; --- the sections ---
+        li   r8, 0                      ; at
+        li   r13, 0                     ; EXPORTS seen
+ld_s1:  lt   r17, r8, r53
+        jz   r17, ld_ok
+        sub  r9, r53, r8
+        li   r16, 8
+        lt   r17, r9, r16
+        jz   r17, ld_s2
+        ldd  r1, f_sechdr
+        jmp  ld_failf
+ld_s2:  add  r1, r32, r8
+        call rd32
+        mov  r10, r0                    ; the type
+        add  r1, r32, r8
+        addi r1, r1, 4
+        call rd32
+        mov  r11, r0                    ; its bytes
+        addi r8, r8, 8
+        sub  r9, r53, r8
+        leu  r17, r11, r9
+        jnz  r17, ld_s3
+        ldd  r1, f_seclen
+        mov  r2, r10
+        mov  r3, r11
+        mov  r4, r9
+        jmp  ld_failf
+ld_s3:  li   r16, 1
+        ne   r17, r10, r16
+        jnz  r17, ld_s5
+        jz   r13, ld_s4
+        ldd  r1, f_second
+        jmp  ld_failf
+ld_s4:  li   r13, 1
+        add  r1, r32, r8
+        mov  r2, r11
+        call ld_exports
+        jnz  r0, ld_fail
+        jmp  ld_s6
+ld_s5:  ldc  r16, 0x80000000
+        and  r17, r10, r16
+        jz   r17, ld_s6
+        ldd  r1, f_required
+        mov  r2, r10
+        jmp  ld_failf
+ld_s6:  add  r8, r8, r11
+        jmp  ld_s1
+ld_ok:  li   r0, 0
+        ret
+ld_failf:
+        call fmt
+ld_fail:
+        li   r0, 1
+        ret
+
+; ld_exports: r1 where EXPORTS' bytes start in IN, r2 how many -> r0 0, or 1 with the message (load_exports).
+ld_exports:
+        save r8, r15
+        mov  r8, r1                     ; p
+        mov  r9, r2                     ; len
+        li   r16, 4
+        ltu  r17, r9, r16
+        jnz  r17, lx_bad
+        call rd32
+        mov  r10, r0                    ; count
+        jz   r10, lx_bad
+        li   r16, 9
+        mul  r17, r10, r16
+        addi r18, r9, -4
+        ltu  r17, r18, r17
+        jz   r17, lx_1
+lx_bad: ldd  r1, f_xcount
+        jmp  lx_failf
+lx_1:   li   r16, 2
+        shl  r1, r10, r16
+        call ch_new
+        mov  r60, r0
+        li   r16, 2
+        shl  r1, r10, r16
+        call ch_new
+        mov  r61, r0
+        mov  r1, r9
+        call ch_new
+        mov  r62, r0
+        li   r11, 4                     ; at
+        li   r12, 0                     ; used
+        li   r13, 0                     ; i
+lx_lp:  lt   r17, r13, r10
+        jz   r17, lx_end
+        sub  r14, r9, r11
+        li   r16, 8
+        lt   r17, r14, r16
+        jz   r17, lx_2
+        ldd  r1, f_xname
+        mov  r2, r13
+        mov  r3, r14
+        jmp  lx_failf
+lx_2:   add  r1, r8, r11
+        call rd32
+        mov  r14, r0                    ; its word
+        add  r1, r8, r11
+        addi r1, r1, 4
+        call rd32
+        mov  r15, r0                    ; its name's length
+        addi r11, r11, 8
+        sub  r16, r9, r11
+        li   r17, 255
+        lt   r18, r17, r15
+        lt   r19, r16, r15
+        or   r18, r18, r19
+        li   r17, 0
+        eq   r19, r15, r17
+        or   r18, r18, r19
+        jz   r18, lx_3
+        ldd  r1, f_xname
+        mov  r2, r13
+        mov  r3, r15
+        jmp  lx_failf
+lx_3:   li   r20, 0                     ; every byte printable
+lx_b:   lt   r17, r20, r15
+        jz   r17, lx_4
+        add  r1, r8, r11
+        add  r1, r1, r20
+        call rd8
+        li   r16, 33
+        lt   r17, r0, r16
+        li   r16, 126
+        lt   r18, r16, r0
+        or   r17, r17, r18
+        jz   r17, lx_b1
+        ldd  r1, f_xbyte
+        mov  r2, r13
+        mov  r3, r0
+        jmp  lx_failf
+lx_b1:  addi r20, r20, 1
+        jmp  lx_b
+lx_4:   lt   r17, r14, r46
+        jnz  r17, lx_5
+        ldd  r1, f_xcode
+        mov  r2, r13
+        jmp  lx_failf
+lx_5:   mov  r1, r62                    ; the name, then a NUL
+        mov  r2, r12
+        add  r3, r8, r11
+        mov  r4, r15
+        call cpy
+        mov  r1, r61
+        mov  r2, r13
+        mov  r3, r12
+        call ch_put32
+        mov  r1, r60
+        mov  r2, r13
+        mov  r3, r14
+        call ch_put32
+        add  r12, r12, r15
+        addi r12, r12, 1
+        add  r11, r11, r15
+        addi r13, r13, 1
+        jmp  lx_lp
+lx_end: eq   r17, r11, r9
+        jnz  r17, lx_6
+        ldd  r1, f_xleft
+        sub  r2, r9, r11
+        jmp  lx_failf
+lx_6:   mov  r63, r10
+        call ld_dups
+        ret
+lx_failf:
+        call fmt
+        li   r0, 1
+        ret
+
+; ld_dups: the export names unique, or "EXPORTS: '%s' is named twice" for the first duplicate in sorted order (the
+; least name that occurs twice), as image.c's qsort finds it. A hash table of 2^k slots, at least twice the names.
+ld_dups:
+        save r8, r13
+        li   r8, 16
+ldu_s:  add  r16, r63, r63
+        leu  r17, r16, r8
+        jnz  r17, ldu_t
+        add  r8, r8, r8
+        jmp  ldu_s
+ldu_t:  addi r16, r8, -1
+        st.64 r40, r16, 72              ; the mask
+        li   r16, 2
+        shl  r1, r8, r16
+        call ch_new
+        st.64 r40, r0, 64
+        li   r9, 0                      ; i
+        li   r10, -1                    ; the least duplicate so far (-1 none)
+ldu_lp: lt   r17, r9, r63
+        jz   r17, ldu_end
+        mov  r1, r9
+        call nhash
+        ld.64 r16, r40, 72
+        and  r11, r0, r16               ; its slot
+ldu_pr: ld.64 r1, r40, 64
+        mov  r2, r11
+        call ch_get32
+        jnz  r0, ldu_c
+        ld.64 r1, r40, 64               ; empty: it goes here
+        mov  r2, r11
+        addi r3, r9, 1
+        call ch_put32
+        jmp  ldu_nx
+ldu_c:  addi r12, r0, -1                ; taken: the same name?
+        mov  r1, r12
+        mov  r2, r9
+        call ncmp
+        jz   r0, ldu_d
+        addi r11, r11, 1
+        ld.64 r16, r40, 72
+        and  r11, r11, r16
+        jmp  ldu_pr
+ldu_d:  li   r16, 0                     ; a duplicate: the least is kept
+        lt   r17, r10, r16
+        jnz  r17, ldu_d1
+        mov  r1, r9
+        mov  r2, r10
+        call ncmp
+        li   r16, 0
+        lt   r17, r0, r16
+        jz   r17, ldu_nx
+ldu_d1: mov  r10, r9
+ldu_nx: addi r9, r9, 1
+        jmp  ldu_lp
+ldu_end:
+        li   r16, 0
+        lt   r17, r10, r16
+        jz   r17, ldu_f
+        li   r0, 0
+        ret
+ldu_f:  ldd  r1, f_xtwice
+        call fmt
+        mov  r1, r61
+        mov  r2, r10
+        call ch_get32
+        mov  r13, r0                    ; the name's offset
+ldu_n:  mov  r1, r62
+        mov  r2, r13
+        call ch_get8
+        jz   r0, ldu_q
+        mov  r1, r0
+        call m_c
+        addi r13, r13, 1
+        jmp  ldu_n
+ldu_q:  ldd  r1, f_xtwice2
+        call fmt
+        li   r0, 1
+        ret
+
+; nhash: r1 an export's index -> r0 FNV-1a of its name (32 bits). Uses r20-r25.
+nhash:  mov  r24, r1
+        mov  r1, r61
+        mov  r2, r24
+        call ch_get32
+        mov  r25, r0                    ; the name's offset
+        ldc  r20, 2166136261
+        ldc  r21, 16777619
+        ldc  r22, 0xFFFFFFFF
+nh_lp:  mov  r1, r62
+        mov  r2, r25
+        call ch_get8
+        jz   r0, nh_end
+        xor  r20, r20, r0
+        mul  r20, r20, r21
+        and  r20, r20, r22
+        addi r25, r25, 1
+        jmp  nh_lp
+nh_end: mov  r0, r20
+        ret
+
+; ncmp: r1, r2 two exports' indices -> r0 negative, 0 or positive as strcmp orders their names. Uses r20-r27.
+ncmp:   mov  r26, r2
+        mov  r2, r1
+        mov  r1, r61
+        call ch_get32
+        mov  r24, r0
+        mov  r1, r61
+        mov  r2, r26
+        call ch_get32
+        mov  r25, r0
+nc_lp:  mov  r1, r62
+        mov  r2, r24
+        call ch_get8
+        mov  r26, r0
+        mov  r1, r62
+        mov  r2, r25
+        call ch_get8
+        sub  r27, r26, r0
+        jnz  r27, nc_end
+        jz   r26, nc_end
+        addi r24, r24, 1
+        addi r25, r25, 1
+        jmp  nc_lp
+nc_end: mov  r0, r27
+        ret

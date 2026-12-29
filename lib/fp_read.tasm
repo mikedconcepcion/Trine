@@ -1,0 +1,632 @@
+; lib/fp_read.tasm: decimal and hexadecimal text to binary64 and binary32, correctly rounded.
+;
+;   fp_read64  r1 a reference, r2 the offset of the first byte, r3 how many bytes may be read
+;              -> r0 the bits of the binary64; r1 the bytes used (0 when nothing converts, and then r0 is 0;
+;              -0 after a '-' that is not the text's last byte, as MinGW's gdtoa does)
+;   fp_read32  the same -> r0 the bits of the binary32, in its low 32 bits
+;
+; An exponent with no digit is not read. The text also ends at its first NUL, and never runs past the
+; reference. Ties go to even; overflow gives infinity, underflow zero or a subnormal, the sign kept. A NaN is
+; the default quiet NaN with its sign. What is inside "nan(...)" is not read.
+;
+; Registers (SPEC 4.6, narrowed for a library): only r0-r7 and r16-r31 change; r8-r15 and r32-r63 never do.
+;
+; Kept through the whole read: r1 the reference, r2 where it is, r3 where it must stop, r4 the width (64 or 32),
+; r5 where it started, r6 the sign.
+
+fp_read64:
+        li   r4, 64
+        jmp  fp_rd
+fp_read32:
+        li   r4, 32
+fp_rd:
+        mov  r5, r2
+        li   r6, 0
+        li   r16, 0
+        lt   r17, r2, r16
+        jnz  r17, fp_none               ; a negative offset: nothing
+        lt   r17, r3, r16
+        jz   r17, fp_rd_n
+        li   r3, 0
+fp_rd_n:
+        add  r3, r2, r3                 ; the end
+        rlen r16, r1
+        ltu  r17, r16, r3
+        jz   r17, fp_ws
+        mov  r3, r16                    ; never past the reference
+fp_ws:                                  ; white space
+        ltu  r17, r2, r3
+        jz   r17, fp_none
+        ldx.8 r16, r1, r2
+        li   r17, 32
+        lt   r0, r17, r16
+        jnz  r0, fp_sgn                 ; above ' ': not white space
+        eq   r17, r16, r17
+        jnz  r17, fp_ws_n
+        addi r17, r16, -9
+        li   r18, 4
+        leu  r17, r17, r18
+        jz   r17, fp_sgn
+fp_ws_n:
+        addi r2, r2, 1
+        jmp  fp_ws
+fp_sgn:                                 ; r16 the byte at r2
+        li   r17, 45                    ; '-'
+        eq   r17, r16, r17
+        jnz  r17, fp_neg
+        li   r17, 43                    ; '+'
+        eq   r17, r16, r17
+        jz   r17, fp_body
+        addi r2, r2, 1
+        jmp  fp_body_r
+fp_neg:
+        li   r6, 1
+        addi r2, r2, 1
+fp_body_r:
+        mov  r16, r2
+        call fp_at
+        jnz  r16, fp_body
+        li   r6, 0                      ; the sign was the last byte: +0, as gdtoa has it
+        jmp  fp_none
+fp_body:                                ; r16 the byte at r2
+        addi r17, r16, -49
+        li   r18, 8
+        leu  r18, r17, r18
+        jnz  r18, fp_dec                ; '1'..'9'
+        li   r17, 48
+        eq   r17, r16, r17
+        jnz  r17, fp_zero
+        li   r17, 46
+        eq   r17, r16, r17
+        jnz  r17, fp_dec                ; '.'
+        li   r17, 32
+        or   r16, r16, r17
+        li   r17, 105                   ; 'i'
+        eq   r17, r16, r17
+        jnz  r17, fp_inf
+        li   r17, 110                   ; 'n'
+        eq   r17, r16, r17
+        jnz  r17, fp_nan
+fp_none:                                ; nothing converts: 0 with the sign, none used
+        li   r7, 0
+        mov  r2, r5
+        jmp  fp_out
+
+fp_zero:
+        addi r16, r2, 1
+        li   r17, 120                   ; 'x'
+        call fp_is
+        jz   r16, fp_dec
+        addi r16, r2, 2
+        call fp_at
+        call fp_hexv
+        li   r17, 0
+        lt   r17, r16, r17
+        jz   r17, fp_hex
+        addi r16, r2, 2
+        call fp_at
+        li   r17, 46
+        ne   r17, r16, r17
+        jnz  r17, fp_dec
+        addi r16, r2, 3
+        call fp_at
+        call fp_hexv
+        li   r17, 0
+        lt   r17, r16, r17
+        jz   r17, fp_hex
+        jmp  fp_dec
+
+; ---- the result ----
+fp_bits:                                ; r16 the mantissa (no hidden bit), r17 the biased exponent
+        li   r0, 52
+        li   r7, 64
+        eq   r7, r4, r7
+        jnz  r7, fp_bits_s
+        li   r0, 23
+fp_bits_s:
+        shl  r7, r17, r0
+        or   r7, r7, r16
+fp_out:                                 ; r7 the magnitude's bits
+        jz   r6, fp_out_p
+        li   r16, 1
+        li   r17, 63
+        li   r0, 64
+        eq   r0, r4, r0
+        jnz  r0, fp_out_s
+        li   r17, 31
+fp_out_s:
+        shl  r16, r16, r17
+        or   r7, r7, r16
+fp_out_p:
+        mov  r0, r7
+        sub  r1, r2, r5
+        ret
+
+; ---- small helpers: each changes only r0 and the registers it names ----
+fp_at:                                  ; r16 a position -> r16 the byte there, 0 at or past the end
+        ltu  r0, r16, r3
+        jz   r0, fp_at_z
+        ldx.8 r16, r1, r16
+        ret
+fp_at_z:
+        li   r16, 0
+        ret
+fp_is:                                  ; r16 a position, r17 a lower-case letter -> r16 1 when the byte there is
+        ltu  r0, r16, r3                ; that letter in either case, else 0
+        jz   r0, fp_at_z
+        ldx.8 r16, r1, r16
+        li   r0, 32
+        or   r16, r16, r0
+        eq   r16, r16, r17
+        ret
+fp_hexv:                                ; r16 a byte -> r16 its value as a hex digit, or -1; changes r17
+        addi r17, r16, -48
+        li   r0, 10
+        ltu  r0, r17, r0
+        jz   r0, fp_hexv_a
+        mov  r16, r17
+        ret
+fp_hexv_a:
+        li   r17, 32
+        or   r17, r16, r17
+        addi r17, r17, -97
+        li   r0, 6
+        ltu  r0, r17, r0
+        jz   r0, fp_hexv_n
+        addi r16, r17, 10
+        ret
+fp_hexv_n:
+        li   r16, -1
+        ret
+
+; The exponent: r17 its letter ('e' or 'p'), at r2 -> r27 its value, saturated near 1,000,000 either way, and r2
+; past it; when no digit follows, r27 is 0 and r2 stays. Changes r0, r16, r17, r27-r30.
+fp_exp:
+        li   r27, 0
+        mov  r16, r2
+        call fp_is
+        jz   r16, fp_exp_r
+        addi r28, r2, 1
+        li   r29, 0
+        mov  r16, r28
+        call fp_at
+        li   r17, 45
+        eq   r17, r16, r17
+        jz   r17, fp_exp_p
+        li   r29, 1
+        addi r28, r28, 1
+        jmp  fp_exp_d
+fp_exp_p:
+        li   r17, 43
+        eq   r17, r16, r17
+        jz   r17, fp_exp_d
+        addi r28, r28, 1
+fp_exp_d:
+        mov  r16, r28
+        call fp_at
+        addi r17, r16, -48
+        li   r0, 9
+        leu  r0, r17, r0
+        jz   r0, fp_exp_r               ; no digit: the exponent is not read
+        ldc  r30, 1000000
+fp_exp_l:
+        lt   r0, r27, r30
+        jz   r0, fp_exp_x
+        li   r0, 10
+        mul  r27, r27, r0
+        add  r27, r27, r17
+fp_exp_x:
+        addi r28, r28, 1
+        mov  r16, r28
+        call fp_at
+        addi r17, r16, -48
+        li   r0, 9
+        leu  r0, r17, r0
+        jnz  r0, fp_exp_l
+        mov  r2, r28
+        jz   r29, fp_exp_r
+        neg  r27, r27
+fp_exp_r:
+        ret
+
+; ---- "inf" and "infinity" ----
+fp_inf:
+        addi r16, r2, 1
+        li   r17, 110                   ; 'n'
+        call fp_is
+        jz   r16, fp_none
+        addi r16, r2, 2
+        li   r17, 102                   ; 'f'
+        call fp_is
+        jz   r16, fp_none
+        addi r2, r2, 3
+        mov  r16, r2                    ; "inity"
+        li   r17, 105
+        call fp_is
+        jz   r16, fp_infv
+        addi r16, r2, 1
+        li   r17, 110
+        call fp_is
+        jz   r16, fp_infv
+        addi r16, r2, 2
+        li   r17, 105
+        call fp_is
+        jz   r16, fp_infv
+        addi r16, r2, 3
+        li   r17, 116
+        call fp_is
+        jz   r16, fp_infv
+        addi r16, r2, 4
+        li   r17, 121
+        call fp_is
+        jz   r16, fp_infv
+        addi r2, r2, 5
+fp_infv:
+        li   r16, 0
+        li   r17, 2047
+        li   r0, 64
+        eq   r0, r4, r0
+        jnz  r0, fp_bits
+        li   r17, 255
+        jmp  fp_bits
+
+; ---- "nan", and "nan(" letters, digits and "_" ")" ----
+fp_nan:
+        addi r16, r2, 1
+        li   r17, 97                    ; 'a'
+        call fp_is
+        jz   r16, fp_none
+        addi r16, r2, 2
+        li   r17, 110                   ; 'n'
+        call fp_is
+        jz   r16, fp_none
+        addi r2, r2, 3
+        mov  r16, r2
+        call fp_at
+        li   r17, 40                    ; '('
+        ne   r17, r16, r17
+        jnz  r17, fp_nanv
+        addi r18, r2, 1
+fp_nan_l:
+        mov  r16, r18
+        call fp_at
+        li   r17, 41                    ; ')'
+        eq   r17, r16, r17
+        jnz  r17, fp_nan_c
+        addi r17, r16, -48
+        li   r0, 9
+        leu  r0, r17, r0
+        jnz  r0, fp_nan_n
+        li   r17, 95                    ; '_'
+        eq   r17, r16, r17
+        jnz  r17, fp_nan_n
+        li   r17, 32
+        or   r17, r16, r17
+        addi r17, r17, -97
+        li   r0, 25
+        leu  r0, r17, r0
+        jz   r0, fp_nanv                ; any other byte: "nan" alone is used
+fp_nan_n:
+        addi r18, r18, 1
+        jmp  fp_nan_l
+fp_nan_c:
+        addi r2, r18, 1
+fp_nanv:                                ; the default quiet NaN
+        li   r16, 1
+        li   r17, 51
+        li   r18, 2047
+        li   r0, 64
+        eq   r0, r4, r0
+        jnz  r0, fp_nanq
+        li   r17, 22
+        li   r18, 255
+fp_nanq:
+        shl  r16, r16, r17
+        mov  r17, r18
+        jmp  fp_bits
+
+; ---- decimal ----
+; r18 w (the first 19 significant digits), r19 how many it holds, r20 P (significant digits before the point, less
+; the fraction's leading zeros when there are none), r21 the significant digits, r22 not 0 when a digit past the
+; 19th is not 0, r23 1 once a leading zero is seen, r24 where the first significant digit is, r25 10, r26 where the
+; digits end. The value is w x 10^(P - r19 + the exponent), exactly when r22 is 0.
+; The loops that fill w keep nothing else: r28 where they must stop (the end, or w full), r29 9, r30 where the
+; fraction's run began; the counts follow from the positions after.
+fp_dec:
+        li   r18, 0
+        li   r19, 0
+        li   r20, 0
+        li   r21, 0
+        li   r22, 0
+        li   r23, 0
+        li   r25, 10
+        li   r29, 9
+fp_iz:                                  ; the integer's leading zeros
+        ltu  r17, r2, r3
+        jz   r17, fp_dend
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        jnz  r17, fp_i1
+        li   r23, 1
+        addi r2, r2, 1
+        jmp  fp_iz
+fp_i1:                                  ; r16 the byte at r2, r17 it less '0' (not 0)
+        leu  r0, r17, r29
+        jz   r0, fp_dpt                 ; no significant digit before the point
+        mov  r24, r2
+        addi r28, r2, 19
+        ltu  r0, r3, r28
+        jz   r0, fp_il
+        mov  r28, r3
+fp_il:  ltu  r17, r2, r28
+        jz   r17, fp_ie
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        leu  r0, r17, r29
+        jz   r0, fp_ie
+        mul  r18, r18, r25
+        add  r18, r18, r17
+        addi r2, r2, 1
+        jmp  fp_il
+fp_ie:  sub  r19, r2, r24
+        mov  r20, r19
+        mov  r21, r19
+fp_it:                                  ; past the 19th: counted, and one not 0 marks the truncation
+        ltu  r17, r2, r3
+        jz   r17, fp_dend
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        leu  r0, r17, r29
+        jz   r0, fp_dpt
+        or   r22, r22, r17
+        addi r20, r20, 1
+        addi r21, r21, 1
+        addi r2, r2, 1
+        jmp  fp_it
+fp_dpt:                                 ; r16 the byte after the integer's digits
+        li   r17, 46
+        ne   r17, r16, r17
+        jnz  r17, fp_dend
+        addi r2, r2, 1
+        jnz  r21, fp_fs                 ; after a significant digit every digit is significant
+fp_fz:                                  ; the fraction's leading zeros, while there is no significant digit
+        ltu  r17, r2, r3
+        jz   r17, fp_dend
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        jnz  r17, fp_fz1
+        li   r23, 1
+        addi r20, r20, -1
+        addi r2, r2, 1
+        jmp  fp_fz
+fp_fz1: leu  r0, r17, r29
+        jz   r0, fp_dend
+        mov  r24, r2
+fp_fs:                                  ; into w while it holds fewer than 19
+        li   r28, 19
+        sub  r28, r28, r19
+        add  r28, r28, r2
+        ltu  r0, r3, r28
+        jz   r0, fp_fs0
+        mov  r28, r3
+fp_fs0: mov  r30, r2
+fp_fl:  ltu  r17, r2, r28
+        jz   r17, fp_fe
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        leu  r0, r17, r29
+        jz   r0, fp_fe
+        mul  r18, r18, r25
+        add  r18, r18, r17
+        addi r2, r2, 1
+        jmp  fp_fl
+fp_fe:  sub  r17, r2, r30
+        add  r19, r19, r17
+        add  r21, r21, r17
+fp_ft:                                  ; past the 19th
+        ltu  r17, r2, r3
+        jz   r17, fp_dend
+        ldx.8 r16, r1, r2
+        addi r17, r16, -48
+        leu  r0, r17, r29
+        jz   r0, fp_dend
+        or   r22, r22, r17
+        addi r21, r21, 1
+        addi r2, r2, 1
+        jmp  fp_ft
+fp_dend:
+        or   r0, r23, r21
+        jz   r0, fp_none                ; no digit: nothing converts
+        mov  r26, r2
+        li   r17, 101                   ; 'e'
+        call fp_exp
+        jnz  r21, fp_dnz
+        li   r7, 0                      ; every digit 0
+        jmp  fp_out
+fp_dnz:
+        sub  r16, r20, r19              ; q = P - the digits in w + the exponent
+        add  r16, r16, r27
+        jnz  r22, fp_dtr
+        jmp  fp_dfast                   ; lib/fp_fast.tasm (floats), or lib/fp_nofast.tasm (integer-only)
+fp_dslow:
+        mov  r17, r18
+        call fp_cf
+        jmp  fp_bits
+fp_dtr:                                 ; a digit past the 19th is not 0: w and w + 1 may round apart
+        ldd  r28, fp_big
+        st.64 r28, r20, 0
+        st.64 r28, r21, 8
+        st.64 r28, r27, 16
+        st.64 r28, r24, 24
+        st.64 r28, r26, 32
+        st.64 r28, r16, 40
+        st.64 r28, r18, 48
+        mov  r17, r18
+        call fp_cf
+        ldd  r28, fp_big
+        st.64 r28, r16, 56
+        st.64 r28, r17, 64
+        ld.64 r16, r28, 40
+        ld.64 r17, r28, 48
+        addi r17, r17, 1
+        call fp_cf
+        ldd  r28, fp_big
+        ld.64 r18, r28, 56
+        ld.64 r19, r28, 64
+        ne   r20, r16, r18
+        ne   r21, r17, r19
+        or   r20, r20, r21
+        jz   r20, fp_bits               ; the same: that is the answer
+        mov  r16, r18
+        mov  r17, r19
+        call fp_decide
+        jmp  fp_bits
+
+; ---- hexadecimal ----
+; r18 H (the first 16 significant hex digits), r19 how many it holds, r20 the binary exponent's adjustment, r21 not
+; 0 when a digit past the 16th is not 0, r22 the byte, r25 4. The value is H x 2^(r20 + the exponent), and a bit more
+; when r21 is not 0.
+fp_hex:
+        addi r2, r2, 2
+        li   r18, 0
+        li   r19, 0
+        li   r20, 0
+        li   r21, 0
+        li   r25, 4
+fp_hi:
+        mov  r16, r2
+        call fp_at
+        mov  r22, r16
+        call fp_hexv
+        li   r17, 0
+        lt   r17, r16, r17
+        jnz  r17, fp_hpt
+        or   r17, r19, r16
+        jz   r17, fp_hi_n               ; a leading zero
+        li   r17, 16
+        lt   r17, r19, r17
+        jz   r17, fp_hi_t
+        shl  r18, r18, r25
+        or   r18, r18, r16
+        addi r19, r19, 1
+        jmp  fp_hi_n
+fp_hi_t:
+        addi r20, r20, 4                ; an integer digit past the 16th
+        or   r21, r21, r16
+fp_hi_n:
+        addi r2, r2, 1
+        jmp  fp_hi
+fp_hpt:
+        li   r17, 46
+        ne   r17, r22, r17
+        jnz  r17, fp_hend
+        addi r2, r2, 1
+fp_hf:
+        mov  r16, r2
+        call fp_at
+        call fp_hexv
+        li   r17, 0
+        lt   r17, r16, r17
+        jnz  r17, fp_hend
+        or   r17, r19, r16
+        jnz  r17, fp_hf_s
+        addi r20, r20, -4               ; a leading zero of the fraction
+        jmp  fp_hf_n
+fp_hf_s:
+        li   r17, 16
+        lt   r17, r19, r17
+        jz   r17, fp_hf_t
+        shl  r18, r18, r25
+        or   r18, r18, r16
+        addi r19, r19, 1
+        addi r20, r20, -4
+        jmp  fp_hf_n
+fp_hf_t:
+        or   r21, r21, r16
+fp_hf_n:
+        addi r2, r2, 1
+        jmp  fp_hf
+fp_hend:
+        li   r17, 112                   ; 'p'
+        call fp_exp
+        jnz  r18, fp_hnz
+        li   r7, 0                      ; every digit 0
+        jmp  fp_out
+fp_hnz:
+        add  r20, r20, r27
+        mov  r17, r18
+        call fp_norm                    ; r17 H with its top bit set, r18 the shift
+        sub  r20, r20, r18
+        addi r20, r20, 63               ; the exponent of H's top bit
+        li   r22, 52                    ; mb
+        li   r23, 1023                  ; the bias
+        li   r24, 2047                  ; infinity's exponent
+        li   r0, 64
+        eq   r0, r4, r0
+        jnz  r0, fp_hw
+        li   r22, 23
+        li   r23, 127
+        li   r24, 255
+fp_hw:
+        add  r20, r20, r23              ; the biased exponent
+        li   r25, 63
+        sub  r25, r25, r22              ; the bits below the mantissa
+        li   r0, 1
+        lt   r0, r20, r0
+        jz   r0, fp_hsh
+        li   r0, 1                      ; a subnormal: 1 - the exponent more bits go
+        sub  r0, r0, r20
+        add  r25, r25, r0
+        li   r20, 0
+fp_hsh:
+        li   r0, 64
+        lt   r0, r0, r25
+        jnz  r0, fp_hzero               ; below half the smallest subnormal
+        li   r0, 64
+        eq   r0, r25, r0
+        jnz  r0, fp_h64
+        shr  r26, r17, r25              ; the mantissa
+        li   r0, 64
+        sub  r0, r0, r25
+        shl  r27, r17, r0               ; the bits that go, at the top
+        jmp  fp_hround
+fp_h64:
+        li   r26, 0
+        mov  r27, r17
+fp_hround:
+        li   r0, 1
+        li   r28, 63
+        shl  r0, r0, r28                ; half
+        ltu  r28, r0, r27
+        jnz  r28, fp_hup                ; above half
+        ne   r28, r27, r0
+        jnz  r28, fp_hfin               ; below half
+        jnz  r21, fp_hup                ; half, and more digits that are not 0
+        li   r0, 1
+        and  r28, r26, r0
+        jz   r28, fp_hfin               ; a tie: to even
+fp_hup:
+        addi r26, r26, 1
+        li   r0, 1
+        addi r28, r22, 1
+        shl  r28, r0, r28
+        ne   r0, r26, r28
+        jnz  r0, fp_hfin
+        li   r0, 1                      ; 2^(mb + 1): the next binade
+        shr  r26, r26, r0
+        addi r20, r20, 1
+fp_hfin:
+        jz   r20, fp_hsub
+        lt   r0, r20, r24
+        jz   r0, fp_infv
+        addi r0, r20, -1                ; the hidden bit carries into the exponent
+        shl  r0, r0, r22
+        add  r7, r0, r26
+        jmp  fp_out
+fp_hsub:
+        mov  r7, r26                    ; 2^mb here is the smallest normal, as it should be
+        jmp  fp_out
+fp_hzero:
+        li   r7, 0
+        jmp  fp_out
+

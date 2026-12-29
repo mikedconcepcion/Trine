@@ -1,0 +1,7 @@
+; the last valid 32-bit index of a 16-byte object is 12; 13 traps.
+.mem 4096
+    li   r1, 16
+    alloc.arena r2, r1
+    li   r3, 13
+    ldx.32 r4, r2, r3
+    halt

@@ -1,0 +1,3 @@
+;;flags --max-steps 100
+loop:
+    jmp loop

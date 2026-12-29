@@ -1,0 +1,6 @@
+; arena objects are freed by reset, never individually
+.mem 4096
+    li r1, 64
+    alloc.arena r2, r1
+    free r2
+    halt

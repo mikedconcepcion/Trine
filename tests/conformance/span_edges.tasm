@@ -1,0 +1,33 @@
+; the span edges that run: an offset at the span's end with n = 0 (the identity), offset + 8n
+; equal to the span (from 0 and from 8), and a start 3 bytes in (elements are bytes, little-endian).
+.mem 4096
+        jmp  go
+go:
+        ldd  r10, e
+        li   r11, 64
+        li   r12, 0
+        vmin.i64 r20, r10, r12
+        li   r12, 0
+        vmax.f64 r21, r10, r12
+        li   r11, 0
+        li   r12, 8
+        vsum.i64 r22, r10, r12
+        li   r12, 8
+        vmax.i64 r23, r10, r12
+        li   r11, 8
+        li   r12, 7
+        vmin.i64 r24, r10, r12
+        li   r12, 7
+        vsum.i64 r25, r10, r12
+        li   r11, 3
+        li   r12, 7
+        vsum.i64 r26, r10, r12
+        li   r12, 7
+        vmin.f64 r27, r10, r12
+        li   r10, 0
+        li   r11, 0
+        li   r12, 0
+        halt
+.data e
+        .i64 927478599174150, -364268412811439, 881915437226336, 958960994050259
+        .i64 895612670083201, 429663471225377, -921488051599843, 985402867826948

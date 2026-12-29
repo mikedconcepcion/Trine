@@ -1,0 +1,629 @@
+;;needs float
+; vgroup.f64, where it stops and the edges of its definition: 4 slots a case, each its own
+; table (10 words, folded, then the rows taken and the groups):
+;   r32: a fraction stops it at row 2
+;   r33: a -0 at row 1
+;   r34: a NaN at row 0: nothing written
+;   r35: an infinity
+;   r36: the other one
+;   r37: a key below the least
+;   r38: a key one past the table
+;   r39: 2^63 is not a 64-bit integer
+;   r40: -2^63 is, and the least key may be it
+;   r41: n = 0
+;   r42: the list full: groups counted, none listed
+;   r43: a sum that is a NaN is the canonical one, and stays
+;   r44: a NaN value summed: the canonical one
+;   r45: least: a first value kept as it is, a NaN too; nothing is below it
+;   r46: greatest: the same
+;   r47: least: the zeros are equal, the first stays
+;   r48: greatest: the same
+;   r49: least past a NaN
+;   r50: greatest past a NaN
+.mem 8192
+        jmp  go
+go:
+        ldd  r1, t0
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 0
+        ldd  r22, v
+        li   r23, 0
+        li   r24, 4
+        li   r25, 1
+        li   r26, 0
+        li   r27, 50
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r32, 0
+h1:
+        ldx.64 r10, r1, r9
+        mul  r32, r32, r11
+        add  r32, r32, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h1
+        mul  r32, r32, r11
+        add  r32, r32, r24
+        mul  r32, r32, r11
+        add  r32, r32, r4
+        ldd  r1, t1
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 32
+        ldd  r22, v
+        li   r23, 32
+        li   r24, 3
+        li   r25, 1
+        li   r26, 0
+        li   r27, 51
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r33, 0
+h2:
+        ldx.64 r10, r1, r9
+        mul  r33, r33, r11
+        add  r33, r33, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h2
+        mul  r33, r33, r11
+        add  r33, r33, r24
+        mul  r33, r33, r11
+        add  r33, r33, r4
+        ldd  r1, t2
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 56
+        ldd  r22, v
+        li   r23, 56
+        li   r24, 2
+        li   r25, 1
+        li   r26, 0
+        li   r27, 52
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r34, 0
+h3:
+        ldx.64 r10, r1, r9
+        mul  r34, r34, r11
+        add  r34, r34, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h3
+        mul  r34, r34, r11
+        add  r34, r34, r24
+        mul  r34, r34, r11
+        add  r34, r34, r4
+        ldd  r1, t3
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 72
+        ldd  r22, v
+        li   r23, 72
+        li   r24, 2
+        li   r25, 0
+        li   r26, 0
+        li   r27, 53
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r35, 0
+h4:
+        ldx.64 r10, r1, r9
+        mul  r35, r35, r11
+        add  r35, r35, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h4
+        mul  r35, r35, r11
+        add  r35, r35, r24
+        mul  r35, r35, r11
+        add  r35, r35, r4
+        ldd  r1, t4
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 88
+        ldd  r22, v
+        li   r23, 88
+        li   r24, 1
+        li   r25, 0
+        li   r26, 0
+        li   r27, 54
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r36, 0
+h5:
+        ldx.64 r10, r1, r9
+        mul  r36, r36, r11
+        add  r36, r36, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h5
+        mul  r36, r36, r11
+        add  r36, r36, r24
+        mul  r36, r36, r11
+        add  r36, r36, r4
+        ldd  r1, t5
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 96
+        ldd  r22, v
+        li   r23, 96
+        li   r24, 2
+        li   r25, 1
+        li   r26, 2
+        li   r27, 55
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r37, 0
+h6:
+        ldx.64 r10, r1, r9
+        mul  r37, r37, r11
+        add  r37, r37, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h6
+        mul  r37, r37, r11
+        add  r37, r37, r24
+        mul  r37, r37, r11
+        add  r37, r37, r4
+        ldd  r1, t6
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 112
+        ldd  r22, v
+        li   r23, 112
+        li   r24, 2
+        li   r25, 1
+        li   r26, 0
+        li   r27, 56
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r38, 0
+h7:
+        ldx.64 r10, r1, r9
+        mul  r38, r38, r11
+        add  r38, r38, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h7
+        mul  r38, r38, r11
+        add  r38, r38, r24
+        mul  r38, r38, r11
+        add  r38, r38, r4
+        ldd  r1, t7
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 128
+        ldd  r22, v
+        li   r23, 128
+        li   r24, 1
+        li   r25, 1
+        li   r26, 0
+        li   r27, 57
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r39, 0
+h8:
+        ldx.64 r10, r1, r9
+        mul  r39, r39, r11
+        add  r39, r39, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h8
+        mul  r39, r39, r11
+        add  r39, r39, r24
+        mul  r39, r39, r11
+        add  r39, r39, r4
+        ldd  r1, t8
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 136
+        ldd  r22, v
+        li   r23, 136
+        li   r24, 2
+        li   r25, 1
+        ldc  r26, -9223372036854775808
+        li   r27, 58
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r40, 0
+h9:
+        ldx.64 r10, r1, r9
+        mul  r40, r40, r11
+        add  r40, r40, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h9
+        mul  r40, r40, r11
+        add  r40, r40, r24
+        mul  r40, r40, r11
+        add  r40, r40, r4
+        ldd  r1, t9
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 152
+        ldd  r22, v
+        li   r23, 152
+        li   r24, 0
+        li   r25, 1
+        li   r26, 0
+        li   r27, 59
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r41, 0
+h10:
+        ldx.64 r10, r1, r9
+        mul  r41, r41, r11
+        add  r41, r41, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h10
+        mul  r41, r41, r11
+        add  r41, r41, r24
+        mul  r41, r41, r11
+        add  r41, r41, r4
+        ldd  r1, t10
+        li   r2, 0
+        li   r3, 4
+        li   r4, 4
+        ldd  r20, k
+        li   r21, 168
+        ldd  r22, v
+        li   r23, 168
+        li   r24, 4
+        li   r25, 1
+        li   r26, 0
+        li   r27, 60
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r42, 0
+h11:
+        ldx.64 r10, r1, r9
+        mul  r42, r42, r11
+        add  r42, r42, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h11
+        mul  r42, r42, r11
+        add  r42, r42, r24
+        mul  r42, r42, r11
+        add  r42, r42, r4
+        ldd  r1, t11
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 200
+        ldd  r22, v
+        li   r23, 200
+        li   r24, 4
+        li   r25, 1
+        li   r26, 0
+        li   r27, 61
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r43, 0
+h12:
+        ldx.64 r10, r1, r9
+        mul  r43, r43, r11
+        add  r43, r43, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h12
+        mul  r43, r43, r11
+        add  r43, r43, r24
+        mul  r43, r43, r11
+        add  r43, r43, r4
+        ldd  r1, t12
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 232
+        ldd  r22, v
+        li   r23, 232
+        li   r24, 2
+        li   r25, 1
+        li   r26, 0
+        li   r27, 62
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r44, 0
+h13:
+        ldx.64 r10, r1, r9
+        mul  r44, r44, r11
+        add  r44, r44, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h13
+        mul  r44, r44, r11
+        add  r44, r44, r24
+        mul  r44, r44, r11
+        add  r44, r44, r4
+        ldd  r1, t13
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 248
+        ldd  r22, v
+        li   r23, 248
+        li   r24, 3
+        li   r25, 2
+        li   r26, 0
+        li   r27, 63
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r45, 0
+h14:
+        ldx.64 r10, r1, r9
+        mul  r45, r45, r11
+        add  r45, r45, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h14
+        mul  r45, r45, r11
+        add  r45, r45, r24
+        mul  r45, r45, r11
+        add  r45, r45, r4
+        ldd  r1, t14
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 272
+        ldd  r22, v
+        li   r23, 272
+        li   r24, 3
+        li   r25, 3
+        li   r26, 0
+        li   r27, 64
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r46, 0
+h15:
+        ldx.64 r10, r1, r9
+        mul  r46, r46, r11
+        add  r46, r46, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h15
+        mul  r46, r46, r11
+        add  r46, r46, r24
+        mul  r46, r46, r11
+        add  r46, r46, r4
+        ldd  r1, t15
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 296
+        ldd  r22, v
+        li   r23, 296
+        li   r24, 4
+        li   r25, 2
+        li   r26, 0
+        li   r27, 65
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r47, 0
+h16:
+        ldx.64 r10, r1, r9
+        mul  r47, r47, r11
+        add  r47, r47, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h16
+        mul  r47, r47, r11
+        add  r47, r47, r24
+        mul  r47, r47, r11
+        add  r47, r47, r4
+        ldd  r1, t16
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 328
+        ldd  r22, v
+        li   r23, 328
+        li   r24, 4
+        li   r25, 3
+        li   r26, 0
+        li   r27, 66
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r48, 0
+h17:
+        ldx.64 r10, r1, r9
+        mul  r48, r48, r11
+        add  r48, r48, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h17
+        mul  r48, r48, r11
+        add  r48, r48, r24
+        mul  r48, r48, r11
+        add  r48, r48, r4
+        ldd  r1, t17
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 360
+        ldd  r22, v
+        li   r23, 360
+        li   r24, 4
+        li   r25, 2
+        li   r26, 0
+        li   r27, 67
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r49, 0
+h18:
+        ldx.64 r10, r1, r9
+        mul  r49, r49, r11
+        add  r49, r49, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h18
+        mul  r49, r49, r11
+        add  r49, r49, r24
+        mul  r49, r49, r11
+        add  r49, r49, r4
+        ldd  r1, t18
+        li   r2, 0
+        li   r3, 4
+        li   r4, 0
+        ldd  r20, k
+        li   r21, 392
+        ldd  r22, v
+        li   r23, 392
+        li   r24, 4
+        li   r25, 3
+        li   r26, 0
+        li   r27, 68
+        vgroup.f64 r1, r20, r24
+        ldc  r11, 1000003
+        li   r9, 0
+        li   r8, 10
+        li   r50, 0
+h19:
+        ldx.64 r10, r1, r9
+        mul  r50, r50, r11
+        add  r50, r50, r10
+        addi r9, r9, 8
+        addi r8, r8, -1
+        jnz  r8, h19
+        mul  r50, r50, r11
+        add  r50, r50, r24
+        mul  r50, r50, r11
+        add  r50, r50, r4
+        li   r1, 0
+        li   r20, 0
+        li   r22, 0
+        halt
+.data t0
+        .zero 80
+.data t1
+        .zero 80
+.data t2
+        .zero 80
+.data t3
+        .zero 80
+.data t4
+        .zero 80
+.data t5
+        .zero 80
+.data t6
+        .zero 80
+.data t7
+        .zero 80
+.data t8
+        .zero 80
+.data t9
+        .zero 80
+.data t10
+        .zero 80
+.data t11
+        .zero 80
+.data t12
+        .zero 80
+.data t13
+        .zero 80
+.data t14
+        .zero 80
+.data t15
+        .zero 80
+.data t16
+        .zero 80
+.data t17
+        .zero 80
+.data t18
+        .zero 80
+.data k
+        .i64 4607182418800017408, 4611686018427387904, 4602678819172646912, 4613937818241073152
+        .i64 0, -9223372036854775808, 4607182418800017408, -2251799813682500
+        .i64 4607182418800017408, 4607182418800017408, 9218868437227405312, -4503599627370496
+        .i64 4613937818241073152, 4607182418800017408, 4613937818241073152, 4616189618054758400
+        .i64 4890909195324358656, -4332462841530417152, -4332462841530417152, 4611686018427387904
+        .i64 4611686018427387904, 4611686018427387904, 0, 4611686018427387904
+        .i64 4613937818241073152, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4611686018427387904, 0, 0, 4607182418800017408
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 0, 0, 4607182418800017408
+        .i64 4607182418800017408, 0, 0, 4607182418800017408
+        .i64 4607182418800017408, 4611686018427387904, 4611686018427387904, 4611686018427387904
+        .i64 4611686018427387904, 4611686018427387904, 4611686018427387904, 4611686018427387904
+        .i64 4611686018427387904
+.data v
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 4611686018427387904, 4613937818241073152, 4607182418800017408
+        .i64 4607182418800017408, 4607182418800017408, 4607182418800017408, 4607182418800017408
+        .i64 4607182418800017408, 9218868437227405312, -4503599627370496, 4607182418800017408
+        .i64 4617315517961601024, 9218868437227405603, 4607182418800017408, -2251799813682500
+        .i64 -4606056518893174784, 4617315517961601024, -2251799813682500, -4606056518893174784
+        .i64 4617315517961601024, 0, -9223372036854775808, -9223372036854775808
+        .i64 0, 0, -9223372036854775808, -9223372036854775808
+        .i64 0, 4616189618054758400, -4604930618986332160, -2251799813682500
+        .i64 4621256167635550208, 4616189618054758400, -4604930618986332160, -2251799813682500
+        .i64 4621256167635550208

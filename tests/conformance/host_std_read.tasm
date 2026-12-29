@@ -1,0 +1,16 @@
+;;flags --grant stdin
+;;stdin host_std_read.input
+; READ (K 1) from standard input, granted: the 3 bytes of
+; host_std_read.input ("abc", no newline), then 0 at the end of input.
+.data buf
+        .zero 8
+        li   r1, 0                 ; pc 0: handle 0, standard input
+        ldd  r2, buf               ; pc 1
+        li   r3, 8                 ; pc 2
+        host 1                     ; pc 3: READ -> 3
+        mov  r10, r0               ; pc 4
+        ld.32 r11, r2, 0           ; pc 5: "abc" then 0: 6513249
+        host 1                     ; pc 6: end of input -> 0
+        mov  r12, r0               ; pc 7
+        li   r2, 0                 ; pc 8
+        halt                       ; pc 9

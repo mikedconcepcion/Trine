@@ -1,0 +1,37 @@
+; a loop that resets every turn: a pool object and a data item read and written through each
+; turn survive (pool and data references pass the guards after the reset and keep their cached bases); each
+; turn's arena object carries the new epoch (its reference summed, the last kept in r20).
+.mem 4096
+.data tbl
+        .i64 11
+        .i64 22
+        .i64 33
+        .i64 44
+        jmp  go
+go:
+        li   r1, 40
+        alloc.pool r2, r1
+        ldd  r3, tbl
+        li   r9, 50
+        li   r10, 0
+        li   r11, 0
+        li   r1, 24
+lp:
+        ld.64 r5, r2, 32
+        add  r5, r5, r9
+        st.64 r2, r5, 32
+        ld.64 r6, r3, 24
+        add  r6, r6, r5
+        st.64 r3, r6, 24
+        alloc.arena r20, r1
+        st.64 r20, r9, 16
+        ld.64 r7, r20, 16
+        add  r10, r10, r7
+        add  r11, r11, r20
+        reset
+        addi r9, r9, -1
+        jnz  r9, lp
+        ld.64 r12, r2, 32
+        ld.64 r13, r3, 24
+        ld.64 r14, r3, 0
+        halt

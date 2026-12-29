@@ -1,0 +1,92 @@
+;;needs float
+; every float instruction in a loop, so under the JIT it runs compiled (and in an allocated
+; loop): the unary ones and f2s over 27 bit patterns, the binary ones over every pair, f2i over 17 that do
+; not trap (among them -2^63, whose cvttsd2si answer is the 'indefinite' pattern). Each result is folded
+; into a hash, one register per instruction: r20 fneg, r21 i2f, r22 fsqrt, r23 s2f, r24 f2s, r25 fadd,
+; r26 fsub, r27 fmul, r28 fdiv, r29 flt, r30 fle, r31 feq, r32 f2i. Written by float_jit.gen.py.
+.mem 65536
+.entry main
+.data vals
+.i64 0, -9223372036854775808, 4607182418800017408, -4616189618054758400, 4607182418800017409, 9218868437227405312
+.i64 -4503599627370496, 9221120237041090560, -2251799813682500, 9218868437227405313, 1, 4503599627370495
+.i64 9218868437227405311, 4890909195324358656, -4332462841530417152, -4332462841530417151, 3, 4591870180066957722
+.i64 4599676419421066581, 9094988921128908188, -9104749988965452967, 4607182419068452864, 4607182419605323776, 2143289345
+.i64 4286578688, 1065353217, 8589934591
+.data fis
+.i64 0, -9223372036854775808, 4607182418800017408, -4616189618054758400, 4607182418800017409, 1
+.i64 -4332462841530417152, -4332462841530417153, 4890909195324358655, 4591870180066957722, -4616190518774683874, 4612811918334230528
+.i64 -4610560118520545280, 4876203697187506176, -9104749988965452967, 4841369599423283201, -4382002437431492606
+main:
+    ldc r10, 0x100000001B3
+    ldd r1, vals
+    li r3, 216
+    li r2, 0
+outer:
+    ldx.64 r4, r1, r2
+    fneg r5, r4
+    xor r20, r20, r5
+    mul r20, r20, r10
+    i2f r5, r4
+    xor r21, r21, r5
+    mul r21, r21, r10
+    fsqrt r5, r4
+    xor r22, r22, r5
+    mul r22, r22, r10
+    s2f r5, r4
+    xor r23, r23, r5
+    mul r23, r23, r10
+    f2s r5, r4
+    xor r24, r24, r5
+    mul r24, r24, r10
+    li r6, 0
+inner:
+    ldx.64 r7, r1, r6
+    fadd r5, r4, r7
+    xor r25, r25, r5
+    mul r25, r25, r10
+    fsub r5, r4, r7
+    xor r26, r26, r5
+    mul r26, r26, r10
+    fmul r5, r4, r7
+    xor r27, r27, r5
+    mul r27, r27, r10
+    fdiv r5, r4, r7
+    xor r28, r28, r5
+    mul r28, r28, r10
+    flt r5, r4, r7
+    xor r29, r29, r5
+    mul r29, r29, r10
+    fle r5, r4, r7
+    xor r30, r30, r5
+    mul r30, r30, r10
+    feq r5, r4, r7
+    xor r31, r31, r5
+    mul r31, r31, r10
+    addi r6, r6, 8
+    lt r8, r6, r3
+    jnz r8, inner
+    addi r2, r2, 8
+    lt r8, r2, r3
+    jnz r8, outer
+    ldd r1, fis
+    li r3, 136
+    li r2, 0
+f2iloop:
+    ldx.64 r4, r1, r2
+    f2i r5, r4
+    xor r32, r32, r5
+    mul r32, r32, r10
+    addi r2, r2, 8
+    lt r8, r2, r3
+    jnz r8, f2iloop
+    li r1, 0
+    li r2, 0
+    li r3, 0
+    li r4, 0
+    li r5, 0
+    li r6, 0
+    li r7, 0
+    li r8, 0
+    li r9, 0
+    li r10, 0
+    halt

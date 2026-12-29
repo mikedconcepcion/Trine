@@ -1,0 +1,50 @@
+; a loop whose values stay in machine registers across instructions that overwrite registers: loads
+; and stores through five references (three cache slots, so some take the full check), div, mod and shifts. Fifteen
+; values are written every pass and live across them; the dump shows them after 8 passes.
+.mem 4096
+.data a0
+        .i64 3, 1, 4, 1, 5, 9, 2, 6
+.data a1
+        .i64 2, 7, 1, 8, 2, 8, 1, 8
+.data a2
+        .i64 31, 41, 59, 26, 53, 58, 97, 93
+.data a3
+        .i64 -5, 17, -29, 4, 100, -64, 7, 12
+.data a4
+        .i64 0, 0, 0, 0, 0, 0, 0, 0
+        ldd  r20, a0
+        ldd  r21, a1
+        ldd  r22, a2
+        ldd  r23, a3
+        ldd  r24, a4
+        li   r1, 8               ; passes
+        li   r2, 0               ; byte index
+        li   r3, 0               ; sum of a0
+        li   r4, 1               ; product of a1
+        li   r7, 0               ; sum of a2 / 3
+        li   r8, 0               ; sum of a2 mod 3
+        li   r11, 0              ; sum of a3 << 1
+        li   r12, 0              ; xor of (a3 << 1) >> 3
+        li   r14, 3
+        li   r15, 1
+loop:   ldx.64 r16, r20, r2
+        ldx.64 r17, r21, r2
+        add  r3, r3, r16
+        mul  r4, r4, r17
+        ldx.64 r18, r22, r2
+        div  r5, r18, r14
+        mod  r6, r18, r14
+        add  r7, r7, r5
+        add  r8, r8, r6
+        ldx.64 r19, r23, r2
+        shl  r9, r19, r15
+        sar  r10, r9, r14
+        add  r11, r11, r9
+        xor  r12, r12, r10
+        add  r13, r3, r7
+        stx.64 r24, r13, r2      ; a4[i] = the running sum
+        addi r2, r2, 8
+        addi r1, r1, -1
+        jnz  r1, loop
+        ld.64 r25, r24, 56       ; the last store, through memory
+        halt

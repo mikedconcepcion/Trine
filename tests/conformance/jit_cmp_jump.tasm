@@ -1,0 +1,81 @@
+; a jz or a jnz right after the comparison it tests (the pair a compiler may make on the comparison's flags;
+; The eight comparisons, each followed by a jz and by a jnz that test its result, over the 25 pairs of -2..2:
+; both signs, and for ltu and leu -1 and -2 are the two largest numbers. Each jump not taken adds 1 to r6,
+; then r6 is tripled: a jump on the wrong condition changes r6 and the count of steps.
+.mem 4096
+        li   r7, 3
+        li   r11, 3
+        li   r6, 0               ; acc
+        li   r1, -2              ; a
+la:     li   r2, -2              ; b
+lb:     eq   r10, r1, r2
+        jz   r10, s1
+        addi r6, r6, 1
+s1:     mul  r6, r6, r7
+        eq   r10, r1, r2
+        jnz  r10, s2
+        addi r6, r6, 1
+s2:     mul  r6, r6, r7
+        ne   r10, r1, r2
+        jz   r10, s3
+        addi r6, r6, 1
+s3:     mul  r6, r6, r7
+        ne   r10, r1, r2
+        jnz  r10, s4
+        addi r6, r6, 1
+s4:     mul  r6, r6, r7
+        lt   r10, r1, r2
+        jz   r10, s5
+        addi r6, r6, 1
+s5:     mul  r6, r6, r7
+        lt   r10, r1, r2
+        jnz  r10, s6
+        addi r6, r6, 1
+s6:     mul  r6, r6, r7
+        le   r10, r1, r2
+        jz   r10, s7
+        addi r6, r6, 1
+s7:     mul  r6, r6, r7
+        le   r10, r1, r2
+        jnz  r10, s8
+        addi r6, r6, 1
+s8:     mul  r6, r6, r7
+        gt   r10, r1, r2
+        jz   r10, s9
+        addi r6, r6, 1
+s9:     mul  r6, r6, r7
+        gt   r10, r1, r2
+        jnz  r10, s10
+        addi r6, r6, 1
+s10:    mul  r6, r6, r7
+        ge   r10, r1, r2
+        jz   r10, s11
+        addi r6, r6, 1
+s11:    mul  r6, r6, r7
+        ge   r10, r1, r2
+        jnz  r10, s12
+        addi r6, r6, 1
+s12:    mul  r6, r6, r7
+        ltu  r10, r1, r2
+        jz   r10, s13
+        addi r6, r6, 1
+s13:    mul  r6, r6, r7
+        ltu  r10, r1, r2
+        jnz  r10, s14
+        addi r6, r6, 1
+s14:    mul  r6, r6, r7
+        leu  r10, r1, r2
+        jz   r10, s15
+        addi r6, r6, 1
+s15:    mul  r6, r6, r7
+        leu  r10, r1, r2
+        jnz  r10, s16
+        addi r6, r6, 1
+s16:    mul  r6, r6, r7
+        addi r2, r2, 1
+        lt   r10, r2, r11
+        jnz  r10, lb
+        addi r1, r1, 1
+        lt   r10, r1, r11
+        jnz  r10, la
+        halt

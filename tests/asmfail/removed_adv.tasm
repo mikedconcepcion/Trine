@@ -1,0 +1,4 @@
+.mem 4096
+    li r1, 0
+    adv r2, r1, r1
+    halt

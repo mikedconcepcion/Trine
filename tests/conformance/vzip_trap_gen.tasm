@@ -1,0 +1,16 @@
+; a destination through a freed (stale) pool reference traps gen (10); the source is checked
+; first and passes.
+.mem 4096
+        jmp  go
+go:     li   r9, 64
+        alloc.pool r1, r9
+        free r1                         ; r1 is stale now
+        li   r2, 0
+        ldd  r3, a
+        li   r4, 0
+        li   r5, 2
+        li   r6, 4
+        vzip.i64 r1, r3, r5             ; pc 9
+        halt
+.data a
+        .i64 1, 2

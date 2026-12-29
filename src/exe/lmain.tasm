@@ -1,0 +1,192 @@
+; src/exe/lmain.tasm: An image on standard input; on standard output "ok" and a summary of its parts, or
+; "error: " and src/image.c's message, each a line. A test runs it against src/image.c with the
+; same summary. r1 at the entry is 1 for an engine with floating point: the host sets it (trine run leaves it
+; 0). build.sh exe joins lmain, load, lmsg, optab and lib/chunk into build/tload.tbin.
+;
+; The summary: "code N consts N funcs N items N data N" / "entry N mem N exports N" / "hash" and the FNV-1a-64 of
+; the code's words, the constants, the function table, the item sizes and the data bytes, 16 hexadecimal digits
+; each / "export NAME WORD" for each export in order.
+.mem 536870912
+.entry main
+
+main:   mov  r45, r1
+        li   r1, 128
+        alloc.arena r40, r1             ; LS
+        li   r1, 1024
+        alloc.arena r43, r1             ; MB
+        li   r44, 0
+        ldc  r1, 268402688              ; the input: at most 8,191 chunks
+        call ch_lazy
+        mov  r41, r0
+        li   r42, 0
+        li   r1, 32768
+        alloc.arena r8, r1              ; what each READ brings
+rd_lp:  li   r1, 0
+        mov  r2, r8
+        li   r3, 32768
+        host 1                          ; READ: what has arrived, 0 at the end
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, rd_bad
+        jz   r0, rd_end
+        mov  r9, r0                     ; its bytes
+        li   r10, 0                     ; taken from them
+rd_cp:  jz   r9, rd_lp
+        mov  r1, r41
+        mov  r2, r42
+        call ch_at                      ; r0 the chunk, r1 the offset, r2 its room
+        mov  r11, r9
+        lt   r17, r2, r11
+        jz   r17, rd_k
+        mov  r11, r2
+rd_k:   mov  r20, r0
+        mov  r21, r1
+        mov  r22, r8
+        mov  r23, r10
+        copy r20, r22, r11
+        add  r42, r42, r11
+        add  r10, r10, r11
+        sub  r9, r9, r11
+        jmp  rd_cp
+rd_bad: trap 1
+rd_end: mov  r1, r41
+        mov  r2, r42
+        mov  r3, r45
+        call load_image
+        jz   r0, sm
+        ldd  r1, s_err                  ; "error: " and the message
+        mov  r2, r44
+        li   r16, 0
+        mov  r44, r16
+        call fmt_keep
+        halt
+
+; sm: the summary.
+sm:     ldd  r1, s_l1
+        mov  r2, r46
+        mov  r3, r47
+        mov  r4, r52
+        mov  r5, r51
+        mov  r6, r48
+        call fmt
+        call wline
+        ldd  r1, s_l2
+        mov  r2, r49
+        mov  r3, r50
+        mov  r4, r63
+        call fmt
+        call wline
+        ldd  r1, s_hash
+        call fmt
+        mov  r1, r55
+        li   r16, 2
+        shl  r2, r46, r16
+        call hpart
+        mov  r1, r56
+        li   r16, 3
+        shl  r2, r47, r16
+        call hpart
+        mov  r1, r57
+        li   r16, 2
+        shl  r2, r52, r16
+        call hpart
+        mov  r1, r58
+        li   r16, 2
+        shl  r2, r51, r16
+        call hpart
+        mov  r1, r59
+        mov  r2, r48
+        call hpart
+        call wline
+        li   r8, 0
+sm_x:   lt   r17, r8, r63
+        jz   r17, sm_end
+        ldd  r1, s_exp
+        call fmt
+        mov  r1, r61
+        mov  r2, r8
+        call ch_get32
+        mov  r9, r0
+sm_n:   mov  r1, r62
+        mov  r2, r9
+        call ch_get8
+        jz   r0, sm_p
+        mov  r1, r0
+        call m_c
+        addi r9, r9, 1
+        jmp  sm_n
+sm_p:   mov  r1, r60
+        mov  r2, r8
+        call ch_get32
+        mov  r2, r0
+        ldd  r1, s_pc
+        call fmt
+        call wline
+        addi r8, r8, 1
+        jmp  sm_x
+sm_end: halt
+
+; fmt_keep: r1 a prefix (a data item), r2 the message's length: "prefix", the message, a newline, written.
+fmt_keep:
+        mov  r24, r2
+        mov  r2, r1
+        rlen r3, r1
+        li   r1, 1
+        host 2
+        mov  r2, r43
+        mov  r3, r24
+        li   r1, 1
+        host 2
+        li   r44, 0
+        jmp  wline
+
+; hpart: r1 a directory, r2 its first bytes to hash: " " and their FNV-1a-64, appended to MB. Uses r16-r27.
+hpart:  mov  r24, r1
+        mov  r25, r2
+        li   r1, 32
+        call m_c
+        ldc  r26, 0xCBF29CE484222325
+        ldc  r27, 0x100000001B3
+        li   r18, 0
+hp_lp:  lt   r16, r18, r25
+        jz   r16, hp_end
+        li   r16, 15
+        shr  r17, r18, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r19, r24, r17
+        li   r16, 32767
+        and  r17, r18, r16
+        ldx.8 r16, r19, r17
+        li   r17, 255
+        and  r16, r16, r17
+        xor  r26, r26, r16
+        mul  r26, r26, r27
+        addi r18, r18, 1
+        jmp  hp_lp
+hp_end: mov  r1, r26
+        li   r2, 16
+        jmp  m_x
+
+; wline: MB and a newline to standard output; MB emptied. Uses r16, r17.
+wline:  li   r1, 10
+        call m_c
+        li   r1, 1
+        mov  r2, r43
+        mov  r3, r44
+        host 2
+        li   r44, 0
+        ret
+
+.data s_err
+.ascii "error: "
+.data s_l1
+.ascii "ok\ncode %u consts %u funcs %u items %u data %u"
+.data s_l2
+.ascii "entry %u mem %u exports %u"
+.data s_hash
+.ascii "hash"
+.data s_exp
+.ascii "export "
+.data s_pc
+.ascii " %u"

@@ -1,0 +1,67 @@
+; ld.8/16/32 and st.8/16/32 with a fixed offset, in a loop so that under the JIT they run
+; compiled: loads sign-extend at every width and offset (aligned or not), stores keep the low bytes. Each
+; result is folded into a hash: r20-r27 the eight loads, r28 the three stores read back as one word, r29
+; an unaligned ld.32 across them. Written by float_jit.gen.py.
+.mem 65536
+.entry main
+.data vals
+.i64 127, 128, 255, 32767, 32768, 65535
+.i64 2147483647, 2147483648, 4294967295, -9186918263483431289, 1311768467463790320, -1
+.i64 0, 4278190080, 140737488355328, -9223372036854775808, 9187201950452580480
+main:
+    ldc r10, 0x100000001B3
+    li r1, 16
+    alloc.arena r2, r1
+    ldd r1, vals
+    li r3, 136
+    li r9, 0
+loop:
+    ldx.64 r4, r1, r9
+    st.64 r2, r4, 0
+    ld.8 r5, r2, 0
+    xor r20, r20, r5
+    mul r20, r20, r10
+    ld.16 r5, r2, 0
+    xor r21, r21, r5
+    mul r21, r21, r10
+    ld.32 r5, r2, 0
+    xor r22, r22, r5
+    mul r22, r22, r10
+    ld.8 r5, r2, 3
+    xor r23, r23, r5
+    mul r23, r23, r10
+    ld.16 r5, r2, 2
+    xor r24, r24, r5
+    mul r24, r24, r10
+    ld.32 r5, r2, 4
+    xor r25, r25, r5
+    mul r25, r25, r10
+    ld.16 r5, r2, 7
+    xor r26, r26, r5
+    mul r26, r26, r10
+    ld.32 r5, r2, 5
+    xor r27, r27, r5
+    mul r27, r27, r10
+    st.8 r2, r4, 8
+    st.16 r2, r4, 10
+    st.32 r2, r4, 12
+    ld.64 r5, r2, 8
+    xor r28, r28, r5
+    mul r28, r28, r10
+    ld.32 r5, r2, 11
+    xor r29, r29, r5
+    mul r29, r29, r10
+    addi r9, r9, 8
+    lt r7, r9, r3
+    jnz r7, loop
+    li r1, 0
+    li r2, 0
+    li r3, 0
+    li r4, 0
+    li r5, 0
+    li r6, 0
+    li r7, 0
+    li r8, 0
+    li r9, 0
+    li r10, 0
+    halt

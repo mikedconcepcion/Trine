@@ -1,0 +1,27 @@
+; a compiled ret re-guards the door it lands on when the callee FREED a cached reference. r2 is cached in the
+; loop's region (never written there). At i = 3 the loop calls `kill`, in other regions (`free` is not
+; native), which frees r2; the ret chains to `next`, whose guard finds r2 stale and bails, and the interpreter
+; traps gen at the next load. jit_call_reguard cannot catch a ret that skips its door's guards: its callee
+; swaps in a SMALLER object, and the per-access bound reads the live register and traps anyway. Here nothing
+; but the door's guard stands between the loop and a freed block.
+.mem 4096
+        li   r1, 64
+        alloc.pool r2, r1        ; A
+        li   r3, 0               ; i
+        li   r4, 10              ; n
+        li   r5, 0               ; acc
+        li   r8, 3               ; call kill at i = 3
+loop:   ld.64 r6, r2, 8          ; pc 6: traps gen after the free
+        add  r5, r5, r6
+        addi r6, r6, 1
+        st.64 r2, r6, 8
+        addi r3, r3, 1
+        eq   r7, r3, r8
+        jz   r7, next
+        call kill
+next:   lt   r7, r3, r4
+        jnz  r7, loop
+        halt
+kill:   li   r9, 1
+        free r2
+        ret                      ; 6 + 2 * 9 + 13 + 1 = 38 steps; acc = 0 + 1 + 2 = 3

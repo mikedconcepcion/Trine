@@ -1,0 +1,15 @@
+; vmax.i32: an offset of -4 is past every object, read unsigned: span (9).
+.mem 4096
+        jmp  go
+go:
+        ldd  r3, s
+        li   r4, -4
+        li   r5, 2
+        li   r6, -1
+        li   r7, 1
+        vmax.i32 r1, r3, r5
+        halt
+.data s
+        .zero 16
+.data d
+        .zero 32

@@ -1,0 +1,177 @@
+; ---- numbers and registers: asm.c's parse_int and parse_reg ----------------------------------------------------
+
+; Past the 64-bit range it "does not fit", except asm.c's rule: hex with no '-' below 2^64 is the bit pattern.
+; Uses r16-r30.
+num:    mov  r20, r1                    ; the view, for a message
+        mov  r21, r2
+        li   r22, 0                     ; negative
+        li   r23, 0                     ; the magnitude
+        li   r24, 0                     ; it overflowed 64 bits
+        li   r25, 10                    ; the base
+        li   r27, 0                     ; digits taken
+        mov  r26, r1                    ; p
+        lt   r16, r26, r21
+        jz   r16, nm_junk
+        ldx.8 r17, r40, r26
+        li   r18, 45                    ; '-'
+        ne   r16, r17, r18
+        jnz  r16, nm_plus
+        li   r22, 1
+        addi r26, r26, 1
+        jmp  nm_pfx
+nm_plus: li  r18, 43                    ; '+'
+        ne   r16, r17, r18
+        jnz  r16, nm_pfx
+        addi r26, r26, 1
+nm_pfx: lt   r16, r26, r21
+        jz   r16, nm_junk
+        ldx.8 r17, r40, r26
+        li   r18, 48                    ; '0'
+        ne   r16, r17, r18
+        jnz  r16, nm_dec
+        addi r18, r26, 2
+        lt   r16, r18, r21
+        jz   r16, nm_oct
+        addi r18, r26, 1
+        ldx.8 r17, r40, r18
+        li   r19, 32
+        or   r17, r17, r19
+        li   r19, 120
+        ne   r16, r17, r19
+        jnz  r16, nm_oct
+        addi r18, r26, 2
+        ldx.8 r17, r40, r18
+        and  r17, r17, r39
+        addi r17, r17, 768
+        ldx.8 r17, r35, r17
+        li   r19, 0
+        lt   r16, r17, r19
+        jnz  r16, nm_oct
+        li   r25, 16
+        addi r26, r26, 2
+        ldc  r28, 0x0FFFFFFFFFFFFFFF    ; (2^64 - 1) / 16, and what is left over
+        li   r29, 15
+        jmp  nm_lp
+nm_oct: li   r25, 8
+        ldc  r28, 0x1FFFFFFFFFFFFFFF
+        li   r29, 7
+        jmp  nm_lp
+nm_dec: ldc  r28, 1844674407370955161
+        li   r29, 5
+nm_lp:  lt   r16, r26, r21
+        jz   r16, nm_end
+        ldx.8 r17, r40, r26
+        and  r17, r17, r39
+        addi r17, r17, 768
+        ldx.8 r17, r35, r17             ; the digit's value, -1 if none
+        li   r19, 0
+        lt   r16, r17, r19
+        jnz  r16, nm_end
+        lt   r16, r17, r25
+        jz   r16, nm_end
+        li   r27, 1
+        jnz  r24, nm_nx
+        ltu  r16, r28, r23              ; magnitude * base + d past 2^64 - 1?
+        jnz  r16, nm_ovf
+        ne   r16, r23, r28
+        jnz  r16, nm_acc
+        ltu  r16, r29, r17
+        jz   r16, nm_acc
+nm_ovf: li   r24, 1
+        jmp  nm_nx
+nm_acc: mul  r23, r23, r25
+        add  r23, r23, r17
+nm_nx:  addi r26, r26, 1
+        jmp  nm_lp
+nm_end: jz   r27, nm_junk
+        lt   r16, r26, r21
+        jnz  r16, nm_junk
+        jz   r22, nm_pos
+        jnz  r24, nm_big
+        ldc  r18, 0x8000000000000000
+        ltu  r16, r18, r23
+        jnz  r16, nm_big
+        neg  r0, r23
+        ret
+nm_pos: jnz  r24, nm_big
+        li   r18, 0
+        le   r16, r18, r23
+        jnz  r16, nm_ok                 ; at most 2^63 - 1
+        li   r18, 16
+        ne   r16, r25, r18
+        jnz  r16, nm_big
+nm_ok:  mov  r0, r23
+        ret
+nm_junk: ldd r1, m_expint
+        mov  r2, r20
+        mov  r3, r21
+        ldd  r4, m_q
+        jmp  e_pvs
+nm_big: ldd  r1, m_intq
+        mov  r2, r20
+        mov  r3, r21
+        ldd  r4, m_nofit64
+        jmp  e_pvs
+
+; reg: r1, r2 a view of LB -> r0 a register number: 'r' or 'R', a digit, then only digits (strtol, base 10), below
+; 64. A number past 2^63 - 1 reads as 2^63 - 1, as strtol's 64-bit long gives it. Uses r16-r22.
+reg:    sub  r16, r2, r1
+        li   r17, 2
+        lt   r16, r16, r17
+        jnz  r16, rg_exp
+        ldx.8 r17, r40, r1
+        li   r18, 32
+        or   r17, r17, r18
+        li   r18, 114                   ; 'r'
+        ne   r16, r17, r18
+        jnz  r16, rg_exp
+        addi r19, r1, 1
+        ldx.8 r17, r40, r19
+        addi r17, r17, -48
+        li   r18, 10
+        ltu  r16, r17, r18
+        jz   r16, rg_exp
+        li   r0, 0
+        li   r20, 0                     ; saturated
+        ldc  r21, 922337203685477580    ; (2^63 - 1) / 10
+rg_lp:  lt   r16, r19, r2
+        jz   r16, rg_end
+        ldx.8 r17, r40, r19
+        addi r17, r17, -48
+        li   r18, 10
+        ltu  r16, r17, r18
+        jz   r16, rg_mal
+        jnz  r20, rg_nx
+        lt   r16, r21, r0
+        jnz  r16, rg_sat
+        ne   r16, r0, r21
+        jnz  r16, rg_acc
+        li   r18, 7
+        lt   r16, r18, r17
+        jz   r16, rg_acc
+rg_sat: li   r20, 1
+        jmp  rg_nx
+rg_acc: li   r18, 10
+        mul  r0, r0, r18
+        add  r0, r0, r17
+rg_nx:  addi r19, r19, 1
+        jmp  rg_lp
+rg_end: jz   r20, rg_rng
+        ldc  r0, 0x7FFFFFFFFFFFFFFF
+rg_rng: li   r16, 64
+        lt   r17, r0, r16
+        jz   r17, rg_out
+        ret
+rg_exp: ldd  r3, m_expreg
+        jmp  rg_msg
+rg_mal: ldd  r3, m_malreg
+rg_msg: mov  r4, r2
+        mov  r2, r1
+        mov  r1, r3
+        mov  r3, r4
+        ldd  r4, m_q
+        jmp  e_pvs
+rg_out: ldd  r1, m_regr
+        mov  r2, r0
+        ldd  r3, m_regout
+        jmp  e_pds

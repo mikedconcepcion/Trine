@@ -1,0 +1,22 @@
+; a door whose path reaches no use of a cached reference before an end (here a call) does not check
+; it. r5 is stale at the first return point, unused before `call idle`; the second return point uses it, checks it
+; and goes to the interpreter, which traps gen there, as interpreted.
+.mem 65536
+        li   r1, 64
+        alloc.arena r6, r1          ; r6: its epoch ends at the reset
+        reset
+        alloc.arena r5, r1          ; r5: the same offset, the new epoch
+        call body                   ; compiled from here
+        halt
+body:   li   r7, 7
+        st.64 r5, r7, 0             ; r5 is used in the region and never written in it: every door may check it
+        call spoil
+        li   r8, 1                  ; a door: the path reaches `call idle` first, so r5 is not checked
+        call idle
+        ld.64 r9, r5, 0             ; a door with a use: checked; the interpreter traps gen
+        ret
+idle:   addi r8, r8, 1
+        ret
+        reset                       ; never run: ends the region, so spoil's write is outside it
+spoil:  mov  r5, r6                 ; r5 = the stale reference; spoil touches no memory, so r12-r14 survive
+        ret

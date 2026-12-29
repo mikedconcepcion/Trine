@@ -1,0 +1,15 @@
+; a call inside a loop that lands inside the same loop, past its head (the shape of fuzz seed 2's
+; mutant of jit_ra_calltrap). A call reaches its target's pre-header label, where a loop's registers are not
+; loaded, so such a loop keeps its values in the register file. Each pass calls into the loop's middle; the stack
+; fills at depth 1,024 and the call traps call-depth with r2 and r3 as the first pass left them.
+.mem 4096
+        li   r1, 0
+        li   r2, 0
+        li   r3, 0
+        li   r5, 0
+loop:   addi r2, r2, 5
+        mul  r3, r2, r2
+mid:    addi r1, r1, 1
+        call mid
+        add  r5, r5, r3
+        jmp  loop

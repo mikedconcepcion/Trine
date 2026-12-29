@@ -1,0 +1,24 @@
+;;needs float
+; vdot2n.f32x16: 2^32 rows of 2^32, whose product is 0 in 64 bits: span (9).
+.mem 4096
+        jmp  go
+go:
+        ldd  r1, d
+        li   r2, 0
+        ldd  r3, x
+        li   r4, 0
+        ldd  r20, y
+        li   r21, 0
+        ldc  r22, 4294967296
+        ldc  r23, 4294967296
+        li   r1, 0
+        li   r3, 0
+        li   r20, 0
+        vdot2n.f32x16 r1, r3, r20
+        halt
+.data x
+        .zero 48
+.data y
+        .zero 16
+.data d
+        .zero 64

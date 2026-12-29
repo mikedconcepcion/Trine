@@ -1,0 +1,11 @@
+;;flags --grant stdout
+; WRITE (K 2) to standard output, granted: the bytes appear before
+; the dump, and r0 is the count.
+.data msg
+        .ascii "hi\n"
+        ldd  r2, msg               ; pc 0
+        li   r1, 1                 ; pc 1: handle 1, standard output
+        li   r3, 3                 ; pc 2: 3 bytes
+        host 2                     ; pc 3: WRITE -> r0 = 3
+        li   r2, 0                 ; pc 4: clear the reference
+        halt                       ; pc 5

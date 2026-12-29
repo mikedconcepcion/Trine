@@ -1,0 +1,553 @@
+; src/exe/bopt.tasm: the builder's options, its own program arguments, in `trine run`'s spelling:
+;   --dump                  the executable ends with the dump `trine run --dump` prints
+;   --host                  the standard host answers its requests
+;   --grant stdin|stdout|stderr|clock|random:SEED   (repeatable; the standard host too)
+;   --replies a,b,...       the test host: each request answered with the next value
+;   --target windows|linux  the executable's system: a PE (the default) or a static ELF
+;   --depth N               P's call depth, 1 to 1,048,576 frames (1,024 without it)
+;   --entry NAME            P starts at its export NAME
+; --max-steps is refused: an exact budget needs an interpreter for its last steps.
+; --replies with the standard host is refused, as `trine run` refuses it. `dir:PATH[:rw]` as `trine
+; run` takes it: at most 16, each PATH 1 to 1,023 bytes. Numbers are read as strtoull (the seed) and strtoll
+; otherwise; a reply outside int64 is refused, a seed past 2^64 - 1 is 2^64 - 1.
+; bopt keeps them in b_g (r15): +120 flags (1 dump, 2 the standard host, 4 replies, 8 Linux)  +128 grants
+; (stdhost.h's bits)  +136 the seed  +144 the replies' count  +152 the replies (an object of 123 words)  +184 the
+; depth  +192 the entry's name (an object of its length)  +200 its length (0: none)  +208 the directories granted
+; (an object of 16,416 bytes: k_cfg's +1032 on, kdump.tasm)  +216 their count  +224 its bytes used  +232 a grant
+; read whole (1,032 bytes).
+; Registers: r8 the argument  r9 the count  r10 its index  r11 its length  r12 the flags  r13 the grants  r14 the
+; replies; the helpers use r1-r7 and r16-r31.
+
+.data f_oopt
+.ascii "unknown option '"
+.data f_oval
+.ascii " wants a value"
+.data f_ogr
+.ascii "--grant wants stdin, stdout, stderr, clock, random:SEED or dir:PATH[:rw], got '"
+.data f_orep
+.ascii "--replies wants integers separated by commas, got '"
+.data f_omany
+.ascii "--replies: at most 123 replies"
+.data f_olong
+.ascii "an argument longer than 65,535 bytes"
+.data f_omix
+.ascii "--replies is a test host; it cannot be combined with the standard host"
+.data f_bnoex
+.ascii "the image exports no '"
+.data f_odep
+.ascii "--depth wants 1 to 1048576, got '"
+.data f_omax
+.ascii "--max-steps is not in executables: an exact budget needs an interpreter for its last steps"
+.data s_depth
+.ascii "--depth"
+.data s_entry
+.ascii "--entry"
+.data s_maxs
+.ascii "--max-steps"
+.data f_otg
+.ascii "--target wants windows or linux, got '"
+.data s_target
+.ascii "--target"
+.data s_win
+.ascii "windows"
+.data s_lin
+.ascii "linux"
+.data s_dump
+.ascii "--dump"
+.data s_host
+.ascii "--host"
+.data s_grant
+.ascii "--grant"
+.data s_repl
+.ascii "--replies"
+.data s_stdin
+.ascii "stdin"
+.data s_stdout
+.ascii "stdout"
+.data s_stderr
+.ascii "stderr"
+.data s_clock
+.ascii "clock"
+.data s_rand
+.ascii "random:"
+.data s_dir
+.ascii "dir:"
+
+bopt:   li   r1, 512
+        alloc.arena r8, r1
+        li   r1, 984
+        alloc.arena r14, r1
+        st.64 r15, r14, 152
+        li   r12, 0
+        li   r13, 0
+        li   r16, 0
+        st.64 r15, r16, 136
+        st.64 r15, r16, 144
+        st.64 r15, r16, 200
+        li   r16, 1024
+        st.64 r15, r16, 184
+        st.64 r15, r13, 216
+        st.64 r15, r13, 224
+        ldc  r1, 16416
+        alloc.arena r16, r1
+        st.64 r15, r16, 208
+        li   r1, 1032
+        alloc.arena r16, r1
+        st.64 r15, r16, 232
+        host 3
+        mov  r9, r0
+        li   r10, 0
+bo_l:   lt   r17, r10, r9
+        jz   r17, bo_e
+        call bo_arg
+        ldd  r1, s_dump
+        call bo_eq
+        jz   r17, bo_1
+        li   r16, 1
+        or   r12, r12, r16
+        jmp  bo_n
+bo_1:   ldd  r1, s_host
+        call bo_eq
+        jz   r17, bo_2
+        li   r16, 2
+        or   r12, r12, r16
+        jmp  bo_n
+bo_2:   ldd  r1, s_grant
+        call bo_eq
+        jz   r17, bo_3
+        call bo_val
+        call bo_gr
+        li   r16, 2
+        or   r12, r12, r16
+        jmp  bo_n
+bo_3:   ldd  r1, s_repl
+        call bo_eq
+        jz   r17, bo_4
+        call bo_val
+        call bo_rep
+        li   r16, 4
+        or   r12, r12, r16
+bo_n:   addi r10, r10, 1
+        jmp  bo_l
+bo_4:   ldd  r1, s_target
+        call bo_eq
+        jz   r17, bo_5
+        call bo_val
+        ldd  r1, s_win
+        call bo_eq
+        jz   r17, bo_41
+        li   r16, -9
+        and  r12, r12, r16
+        jmp  bo_n
+bo_41:  ldd  r1, s_lin
+        call bo_eq
+        jz   r17, bo_42
+        li   r16, 8
+        or   r12, r12, r16
+        jmp  bo_n
+bo_42:  ldd  r1, f_otg
+        jmp  bo_q
+bo_5:   ldd  r1, s_depth
+        call bo_eq
+        jz   r17, bo_6
+        call bo_val
+        li   r2, 0
+        li   r31, 0
+        call bo_num
+        jnz  r3, bd_no
+        ne   r17, r2, r11
+        jnz  r17, bd_no
+        li   r16, 1                     ; 1 to 1,048,576
+        lt   r17, r1, r16
+        jnz  r17, bd_no
+        ldc  r16, 1048576
+        lt   r17, r16, r1
+        jnz  r17, bd_no
+        st.64 r15, r1, 184
+        jmp  bo_n
+bd_no:  ldd  r1, f_odep
+        jmp  bo_q
+bo_6:   ldd  r1, s_entry
+        call bo_eq
+        jz   r17, bo_7
+        call bo_val
+        jz   r11, bx_no                 ; no export has an empty name, nor one longer than an object
+        ldc  r16, 65535
+        lt   r17, r16, r11
+        jnz  r17, bx_no
+        st.64 r15, r11, 200
+        mov  r1, r11
+        alloc.arena r20, r1
+        st.64 r15, r20, 192
+        mov  r1, r10                    ; read again, whole (bo_arg keeps 512 bytes)
+        mov  r2, r20
+        mov  r3, r11
+        host 4
+        jmp  bo_n
+bx_no:  ldd  r1, f_bnoex
+        jmp  bo_q
+bo_7:   ldd  r1, s_maxs
+        call bo_eq
+        jz   r17, bo_x
+        ldd  r1, f_omax
+        call bo_s
+        jmp  b_fail
+bo_x:   ldd  r1, f_oopt                 ; none of them
+        jmp  bo_q
+bo_e:   li   r16, 6                     ; both hosts?
+        and  r17, r12, r16
+        eq   r17, r17, r16
+        jz   r17, bo_r
+        ldd  r1, f_omix
+        call bo_s
+        jmp  b_fail
+bo_r:   st.64 r15, r12, 120
+        st.64 r15, r13, 128
+        ret
+
+; bo_arg: argument r10 into r8, r11 its length. Before, its first 512 bytes were kept and its full length
+; walked: a --replies value of 513 characters trapped. One no object can hold is refused.
+bo_arg: mov  r1, r10
+        mov  r2, r8
+        li   r3, 512
+        host 4
+        mov  r11, r0
+        rlen r16, r8
+        lt   r17, r16, r11              ; ctl:BARG
+        jz   r17, ba_e
+        ldc  r16, 65535
+        lt   r17, r16, r11
+        jnz  r17, ba_no
+        mov  r1, r11
+        alloc.arena r8, r1
+        mov  r1, r10
+        mov  r2, r8
+        mov  r3, r11
+        host 4
+ba_e:   ret
+ba_no:  ldd  r1, f_olong
+        call bo_s
+        jmp  b_fail
+; bo_val: the next argument, the option's value, or a message: "--grant wants a value".
+bo_val: addi r10, r10, 1
+        lt   r17, r10, r9
+        jz   r17, bv_no
+        jmp  bo_arg
+bv_no:  addi r10, r10, -1
+        call bo_arg
+        call bo_t
+        ldd  r1, f_oval
+        call bo_s
+        jmp  b_fail
+; bo_gr: r8 a grant.
+bo_gr:  ldd  r1, s_stdin
+        li   r20, 1
+        call bo_eq
+        jnz  r17, bg_y
+        ldd  r1, s_stdout
+        li   r20, 2
+        call bo_eq
+        jnz  r17, bg_y
+        ldd  r1, s_stderr
+        li   r20, 4
+        call bo_eq
+        jnz  r17, bg_y
+        ldd  r1, s_clock
+        li   r20, 8
+        call bo_eq
+        jnz  r17, bg_y
+        ldd  r1, s_dir                  ; dir:PATH or dir:PATH:rw
+        call bo_pre
+        jnz  r17, bg_d
+        ldd  r1, s_rand                 ; random:SEED, a value after the colon
+        call bo_pre
+        jz   r17, bg_no
+        li   r16, 7
+        le   r17, r11, r16
+        jnz  r17, bg_no
+        li   r2, 7
+        li   r31, 0
+        call bo_num
+        jnz  r3, bg_no
+        ne   r17, r2, r11
+        jnz  r17, bg_no
+        st.64 r15, r1, 136
+        li   r20, 16
+bg_y:   or   r13, r13, r20
+        ret
+bg_d:   li   r16, 4                     ; PATH, from the whole argument (bo_arg keeps 512 bytes)
+        le   r17, r11, r16
+        jnz  r17, bg_no
+        li   r16, 1030
+        lt   r17, r16, r11
+        jnz  r17, bg_no
+        ld.64 r22, r15, 232
+        mov  r1, r10
+        mov  r2, r22
+        li   r3, 1032
+        host 4
+        addi r19, r11, -4               ; its length, and whether it ends ":rw"
+        li   r20, 0
+        li   r16, 3
+        le   r17, r19, r16
+        jnz  r17, bg_n
+        addi r21, r11, -3
+        ldx.8 r16, r22, r21
+        li   r17, 58
+        ne   r17, r16, r17
+        jnz  r17, bg_n
+        addi r21, r21, 1
+        ldx.8 r16, r22, r21
+        li   r17, 114
+        ne   r17, r16, r17
+        jnz  r17, bg_n
+        addi r21, r21, 1
+        ldx.8 r16, r22, r21
+        li   r17, 119
+        ne   r17, r16, r17
+        jnz  r17, bg_n
+        li   r20, 1
+        addi r19, r19, -3
+bg_n:   jz   r19, bg_no
+        li   r16, 1024
+        le   r17, r16, r19
+        jnz  r17, bg_no
+        ld.64 r21, r15, 216
+        li   r16, 16
+        le   r17, r16, r21
+        jnz  r17, bg_no
+        addi r21, r21, 1
+        st.64 r15, r21, 216
+        ld.64 r23, r15, 208
+        ld.64 r21, r15, 224             ; 1 if writable, the length (2 bytes), the path
+        stx.8 r23, r20, r21
+        addi r21, r21, 1
+        stx.8 r23, r19, r21
+        addi r21, r21, 1
+        li   r16, 8
+        shr  r17, r19, r16
+        stx.8 r23, r17, r21
+        addi r21, r21, 1
+        li   r24, 0
+bg_c:   lt   r17, r24, r19
+        jz   r17, bg_e
+        addi r16, r24, 4
+        ldx.8 r16, r22, r16
+        stx.8 r23, r16, r21
+        addi r21, r21, 1
+        addi r24, r24, 1
+        jmp  bg_c
+bg_e:   st.64 r15, r21, 224
+        ret
+bg_no:  ldd  r1, f_ogr
+bo_q:   call bo_s                       ; the message, the argument quoted
+        call bo_t
+        li   r1, 39
+        call m_c
+        jmp  b_fail
+; bo_rep: r8 replies, a,b,...: each kept, at most 123.
+bo_rep: li   r2, 0
+        st.64 r15, r2, 144              ; ctl:BREP
+br_n:   li   r31, 1
+        call bo_num
+        jnz  r3, br_no
+        ld.64 r17, r15, 144
+        li   r16, 123
+        lt   r18, r17, r16
+        jz   r18, br_many
+        li   r16, 3
+        shl  r18, r17, r16
+        stx.64 r14, r1, r18
+        addi r17, r17, 1
+        st.64 r15, r17, 144
+        eq   r17, r2, r11               ; the end, or a comma and the next
+        jnz  r17, br_e
+        lt   r17, r2, r11
+        jz   r17, br_no
+        ldx.8 r16, r8, r2
+        li   r17, 44
+        ne   r17, r16, r17
+        jnz  r17, br_no
+        addi r2, r2, 1
+        jmp  br_n
+br_e:   ret
+br_no:  ldd  r1, f_orep
+        jmp  bo_q
+br_many:
+        ldd  r1, f_omany
+        call bo_s
+        jmp  b_fail
+
+; bo_num: a number in r8 from r2 (to r11), r31 1 for a reply (strtoll: outside int64 there is none), 0 for the
+; seed (strtoull: past 2^64 - 1 it is 2^64 - 1, a sign applied): r1 its value, r2 past it, r3 0, or r3 1 when
+; there is none. Uses r16-r30.
+bo_num: li   r3, 0
+bn_w:   lt   r17, r2, r11               ; blanks: space, \t \n \v \f \r
+        jz   r17, bn_no
+        ldx.8 r16, r8, r2
+        li   r17, 32
+        eq   r18, r16, r17
+        addi r19, r16, -9               ; 9 <= c <= 13
+        li   r17, 5
+        ltu  r19, r19, r17
+        or   r18, r18, r19
+        jz   r18, bn_s
+        addi r2, r2, 1
+        jmp  bn_w
+bn_s:   li   r24, 0                     ; the sign
+        li   r17, 45
+        eq   r18, r16, r17
+        jz   r18, bn_p
+        li   r24, 1
+        addi r2, r2, 1
+        jmp  bn_b
+bn_p:   li   r17, 43
+        eq   r18, r16, r17
+        jz   r18, bn_b
+        addi r2, r2, 1
+bn_b:   li   r25, 10                    ; the base
+        lt   r17, r2, r11
+        jz   r17, bn_no
+        ldx.8 r16, r8, r2
+        li   r17, 48
+        ne   r18, r16, r17
+        jnz  r18, bn_d
+        li   r25, 8
+        addi r17, r2, 1
+        lt   r18, r17, r11
+        jz   r18, bn_d
+        ldx.8 r16, r8, r17
+        li   r18, 32                    ; 'x' or 'X'
+        or   r16, r16, r18
+        li   r18, 120
+        ne   r18, r16, r18
+        jnz  r18, bn_d
+        addi r18, r2, 2                 ; a hex digit must follow, or it is "0" and an 'x'
+        lt   r19, r18, r11
+        jz   r19, bn_d
+        ldx.8 r16, r8, r18
+        call bn_dig
+        li   r19, 16
+        ltu  r19, r16, r19
+        jz   r19, bn_d
+        li   r25, 16
+        addi r2, r2, 2
+bn_d:   ldc  r26, 0xFFFFFFFFFFFFFFFF    ; 2^64 - 1, its quotient and remainder by the base
+        li   r17, 10
+        eq   r18, r25, r17
+        jz   r18, bn_d8
+        ldc  r27, 1844674407370955161
+        li   r28, 5
+        jmp  bn_d0
+bn_d8:  li   r17, 8
+        eq   r18, r25, r17
+        jz   r18, bn_d6
+        ldc  r27, 0x1FFFFFFFFFFFFFFF
+        li   r28, 7
+        jmp  bn_d0
+bn_d6:  ldc  r27, 0x0FFFFFFFFFFFFFFF
+        li   r28, 15
+bn_d0:  li   r1, 0                      ; the value, unsigned
+        li   r29, 0                     ; past 2^64 - 1
+        li   r30, 0                     ; digits read
+bn_l:   lt   r17, r2, r11
+        jz   r17, bn_f
+        ldx.8 r16, r8, r2
+        call bn_dig
+        ltu  r17, r16, r25
+        jz   r17, bn_f
+        addi r30, r30, 1
+        addi r2, r2, 1
+        ltu  r17, r27, r1               ; value * base + digit past 2^64 - 1?
+        jnz  r17, bn_ov
+        eq   r17, r1, r27
+        ltu  r18, r28, r16
+        and  r17, r17, r18
+        jnz  r17, bn_ov
+        mul  r1, r1, r25
+        add  r1, r1, r16
+        jmp  bn_l
+bn_ov:  li   r29, 1
+        jmp  bn_l
+bn_f:   jz   r30, bn_no
+        jnz  r29, bn_big
+        ldc  r18, 0x8000000000000000
+        jz   r31, bn_sg
+        jz   r24, bn_pos
+        ltu  r17, r18, r1               ; a negative reply: at most 2^63
+        jnz  r17, bn_no
+        jmp  bn_neg
+bn_pos: ltu  r17, r1, r18               ; a positive one: below 2^63
+        jz   r17, bn_no
+        jmp  bn_ok
+bn_sg:  jz   r24, bn_ok                 ; the seed: unsigned, its sign applied
+bn_neg: neg  r1, r1
+bn_ok:  li   r3, 0
+        ret
+bn_big: jnz  r31, bn_no
+        ldc  r1, 0xFFFFFFFFFFFFFFFF
+        jmp  bn_ok
+bn_no:  li   r3, 1
+        ret
+; bn_dig: r16 a byte -> r16 its value as a digit (0-35), or 99.
+bn_dig: li   r17, 48
+        sub  r18, r16, r17
+        li   r17, 10
+        ltu  r19, r18, r17
+        jz   r19, bd_a
+        mov  r16, r18
+        ret
+bd_a:   li   r17, 32
+        or   r18, r16, r17
+        li   r17, 97
+        sub  r18, r18, r17
+        li   r17, 26
+        ltu  r19, r18, r17
+        jz   r19, bd_n
+        addi r16, r18, 10
+        ret
+bd_n:   li   r16, 99
+        ret
+
+; bo_eq: r17 1 if the argument (r8, r11) is the data item r1. bo_pre: if it starts with it. Use r16-r19, r21.
+bo_eq:  rlen r21, r1
+        ne   r17, r21, r11
+        jnz  r17, be_no
+        jmp  be_c
+bo_pre: rlen r21, r1
+        lt   r17, r11, r21
+        jnz  r17, be_no
+be_c:   li   r19, 512
+        lt   r17, r19, r21
+        jnz  r17, be_no
+        li   r19, 0
+be_l:   lt   r17, r19, r21
+        jz   r17, be_y
+        ldx.8 r16, r8, r19
+        ldx.8 r18, r1, r19
+        ne   r17, r16, r18
+        jnz  r17, be_no
+        addi r19, r19, 1
+        jmp  be_l
+be_y:   li   r17, 1
+        ret
+be_no:  li   r17, 0
+        ret
+; bo_s: the data item r1 appended to MB. bo_t: the argument (its first 512 bytes). Use r1, r16-r19.
+bo_s:   mov  r18, r1
+        rlen r19, r18
+        jmp  bs_0
+bo_t:   mov  r18, r8
+        mov  r19, r11
+        li   r16, 512
+        lt   r17, r16, r19
+        jz   r17, bs_0
+        mov  r19, r16
+bs_0:   li   r20, 0
+bs_l:   lt   r17, r20, r19
+        jz   r17, bs_e
+        ldx.8 r1, r18, r20
+        call m_c
+        addi r20, r20, 1
+        jmp  bs_l
+bs_e:   ret

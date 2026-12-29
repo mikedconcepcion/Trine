@@ -1,0 +1,16 @@
+; as jit_forged_alloc_arena, the allocation the pool's. The arena's one object fills memory, so after reset
+; all of it is dirty; a fake header stands at 240, and a forged reference names it. The pool then grows down
+; over it (its first block: header 232, payload 240..256) and zeroes the payload's dirty part, the fake header
+; too.
+.mem 256
+li r1, 248
+alloc.arena r2, r1          ; header 0, payload 8..256
+ldc r9, 34359803905         ; a header: generation 1, epoch 1, size 8, the pool's
+st.64 r2, r9, 232           ; at address 240
+reset
+ldc r4, 281509336449272     ; offset 248, length 8, generation 1
+ld.64 r10, r4, 0            ; passes
+li r1, 16
+alloc.pool r5, r1           ; payload 240..256, zeroed
+ld.64 r11, r4, 0            ; its generation is now 0: trap gen
+halt

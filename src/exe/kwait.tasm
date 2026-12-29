@@ -1,0 +1,366 @@
+; src/exe/kwait.tasm: K's WAIT (SPEC 11.11), as host/serve.c does it: the arguments, a first pass over the
+; list in its order (standard input not granted is DENIED, a handle that cannot be waited on BAD_HANDLE), then
+; the first ready position, or the list's length once the timeout passes, sleeping between looks on what can
+; wake it. Joined after khost.tasm in K with requests when the program waits or watches (with knofile.tasm)
+; and in K with files (with kwatch.tasm); each says when a slot is ready (kwslot) and what wakes it
+; (kwslotev). On Linux, poll. Registers: r13 the list's length, r14 the timeout, r32 a position, r33 its
+; handle, r34 the deadline (or -1), r35 the time left (or -1); kwstdin r36; kwsleep r36-r39. kwslot and
+; kwslotev keep r13, r14 and r32-r39.
+
+.data kw_hs
+.zero 512
+.data kw_ev
+.zero 512
+.data kw_in
+.zero 10240                             ; 512 of a console's INPUT_RECORDs (20 bytes each)
+
+; kad: r1 an object of K's -> r0 its address. Uses r16.
+kad:    ldc  r16, 0xFFFFFFFF
+        and  r0, r1, r16
+        add  r0, r0, r58
+        ret
+
+; WAIT: r10 the list (P's r1), r11 its length (r2), r12 the timeout in milliseconds, or -1 for none (r3).
+kv_wt:  li   r16, 1
+        lt   r17, r11, r16
+        jnz  r17, kv_bad
+        li   r16, 64
+        lt   r17, r16, r11
+        jnz  r17, kv_bad
+        li   r16, -1
+        lt   r17, r12, r16
+        jnz  r17, kv_bad
+        mov  r13, r11
+        mov  r14, r12
+        mov  r11, r10                   ; the list's buffer: 8 bytes a handle
+        li   r16, 3
+        shl  r12, r13, r16
+        call kbuf
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kv_bad
+        mov  r2, r1                     ; the list, into K
+        li   r1, 1
+        li   r3, 0
+        ldd  r4, kw_hs
+        ldc  r16, 0xFFFFFFFF
+        and  r4, r4, r16
+        mov  r5, r12
+        host 3
+        li   r32, 0
+kw_f:   lt   r17, r32, r13
+        jz   r17, kw_d
+        call kwready
+        li   r16, -2
+        eq   r17, r0, r16
+        jnz  r17, kv_den
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kv_bh
+        addi r32, r32, 1
+        jmp  kw_f
+kw_d:   li   r34, -1
+        li   r16, 0
+        lt   r17, r14, r16
+        jnz  r17, kw_l
+        call kwnow
+        add  r34, r0, r14
+kw_l:   li   r32, 0
+kw_r:   lt   r17, r32, r13
+        jz   r17, kw_t
+        call kwready
+        li   r16, 0
+        lt   r17, r16, r0
+        jnz  r17, kw_y
+        addi r32, r32, 1
+        jmp  kw_r
+kw_y:   mov  r1, r32
+        ret
+kw_t:   li   r35, -1
+        li   r16, 0
+        lt   r17, r34, r16
+        jnz  r17, kw_s
+        call kwnow
+        sub  r35, r34, r0
+        li   r16, 0
+        lt   r17, r16, r35
+        jnz  r17, kw_s
+        mov  r1, r13                    ; the timeout passed
+        ret
+kw_s:   call kwsleep
+        jmp  kw_l
+
+; kwready: the handle at position r32 -> r0 1 ready, 0 not yet, -1 not one to wait on, -2 standard input not
+; granted (serve.c's ready).
+kwready:
+        ldd  r16, kw_hs
+        li   r17, 3
+        shl  r17, r32, r17
+        ldx.64 r33, r16, r17
+        jnz  r33, kwr_h
+        li   r16, 1
+        and  r17, r47, r16
+        jnz  r17, kwstdin
+        li   r0, -2
+        ret
+kwr_h:  li   r16, 3
+        lt   r17, r33, r16
+        jnz  r17, kwr_n
+        li   r16, 64
+        lt   r17, r33, r16
+        jz   r17, kwr_n
+        mov  r1, r33
+        jmp  kwslot
+kwr_n:  li   r0, -1
+        ret
+
+; kwstdin: r0 1 if standard input has bytes or has ended, else 0.
+kwstdin:
+        jnz  r61, kws_x
+        li   r2, -10
+        li   r1, 0                      ; CALL GetStdHandle
+        host 7
+        mov  r36, r0
+        mov  r2, r36
+        li   r1, 13                     ; CALL GetFileType
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        li   r16, 3                     ; FILE_TYPE_PIPE
+        eq   r18, r17, r16
+        jnz  r18, kws_p
+        li   r16, 2                     ; FILE_TYPE_CHAR
+        eq   r18, r17, r16
+        jnz  r18, kws_c
+kws_1:  li   r0, 1                      ; a file, or nothing
+        ret
+kws_p:  li   r16, 0                     ; a pipe: bytes there, or broken (its end)
+        st.64 r60, r16, 0
+        mov  r2, r36
+        li   r3, 0
+        li   r4, 0
+        li   r5, 0
+        mov  r6, r62
+        li   r7, 0
+        li   r1, 21                     ; CALL PeekNamedPipe
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, kws_1
+        ld.32 r17, r60, 0
+        and  r17, r17, r16
+        li   r16, 0
+        ne   r0, r17, r16
+        ret
+kws_c:  mov  r2, r36                    ; a console; NUL and the like: at their end
+        mov  r3, r62
+        li   r1, 22                     ; CALL GetConsoleMode
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, kws_1
+        ld.32 r20, r60, 0               ; its mode: line input (ENABLE_LINE_INPUT)
+        li   r16, 2                     ; ctl:KCONS
+        and  r20, r20, r16
+        mov  r2, r36
+        li   r3, 0
+        li   r1, 23                     ; CALL WaitForSingleObject
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jnz  r17, kws_0                 ; nothing pending
+        ldd  r1, kw_in                  ; what is pending, 512 records at most
+        call kad
+        mov  r3, r0
+        mov  r2, r36
+        li   r4, 512
+        mov  r5, r62
+        li   r1, 31                     ; CALL PeekConsoleInputW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, kws_1                 ; it cannot be looked at: ready, READ answers
+        ld.32 r21, r60, 0
+        and  r21, r21, r16              ; how many records
+        ldd  r22, kw_in
+        li   r23, 0
+        li   r24, 0
+kws_k:  lt   r17, r23, r21
+        jz   r17, kws_f
+        ldx.16 r16, r22, r24            ; EventType: KEY_EVENT
+        ldc  r17, 0xFFFF
+        and  r16, r16, r17
+        li   r17, 1
+        ne   r17, r16, r17
+        jnz  r17, kws_n
+        addi r16, r24, 4
+        ldx.32 r16, r22, r16            ; bKeyDown
+        ldc  r17, 0xFFFFFFFF
+        and  r16, r16, r17
+        jz   r16, kws_n
+        addi r16, r24, 14
+        ldx.16 r16, r22, r16            ; its character
+        ldc  r17, 0xFFFF
+        and  r16, r16, r17
+        jz   r20, kws_r
+        li   r17, 13                    ; line mode: a READ returns once Enter is there
+        eq   r17, r16, r17
+        jnz  r17, kws_1
+        jmp  kws_n
+kws_r:  jnz  r16, kws_1                 ; otherwise: any character
+kws_n:  addi r23, r23, 1
+        addi r24, r24, 20
+        jmp  kws_k
+kws_f:  li   r16, 512                   ; none decides: ready only when there may be more than was seen
+        eq   r0, r21, r16
+        ret
+kws_0:  li   r0, 0
+        ret
+kws_x:  ldd  r16, kw_ev                 ; Linux: poll standard input, not waiting
+        li   r17, 0
+        st.32 r16, r17, 0
+        li   r17, 1                     ; POLLIN
+        st.16 r16, r17, 4
+        li   r17, 0
+        st.16 r16, r17, 6
+        mov  r1, r16
+        call kad
+        mov  r2, r0
+        li   r3, 1
+        li   r4, 0
+        li   r1, 7                      ; SYS poll
+        host 7
+        li   r16, 0
+        lt   r0, r16, r0
+        ret
+
+; kwnow: r0 milliseconds from a fixed time (GetTickCount64; CLOCK_MONOTONIC).
+kwnow:  jnz  r61, kwn_x
+        li   r1, 20                     ; CALL GetTickCount64
+        host 7
+        ret
+kwn_x:  li   r2, 1
+        mov  r3, r62
+        li   r1, 228                    ; SYS clock_gettime
+        host 7
+        ld.64 r0, r60, 0
+        li   r16, 1000
+        mul  r0, r0, r16
+        ld.64 r17, r60, 8
+        ldc  r16, 1000000
+        div  r17, r17, r16
+        add  r0, r0, r17
+        ret
+
+; kwsleep: sleeps until something on the list may have changed, or r35 milliseconds pass (-1: no limit).
+kwsleep:
+        li   r36, 0                     ; what can wake it, gathered
+        ldc  r37, 0xFFFFFFFF            ; Windows' slice: INFINITE, or the time left
+        li   r16, 0
+        lt   r17, r35, r16
+        jnz  r17, kz_0
+        ldc  r16, 0x7FFFFFFF
+        lt   r17, r16, r35
+        jnz  r17, kz_0
+        mov  r37, r35
+kz_0:   jnz  r61, kzl
+        li   r38, 0
+kz_w:   lt   r17, r38, r13
+        jz   r17, kz_g
+        ldd  r16, kw_hs
+        li   r17, 3
+        shl  r17, r38, r17
+        ldx.64 r39, r16, r17
+        jnz  r39, kz_h
+        li   r16, 10
+                                        ; handle stays signalled while a key without its Enter is pending)
+        ltu  r17, r16, r37
+        jz   r17, kz_n
+        li   r37, 10
+        jmp  kz_n
+kz_h:   mov  r1, r39
+        call kwslotev                   ; a watch's event
+        jz   r17, kz_n
+        mov  r39, r0
+kz_a:   ldd  r16, kw_ev
+        li   r17, 3
+        shl  r17, r36, r17
+        stx.64 r16, r39, r17
+        addi r36, r36, 1
+kz_n:   addi r38, r38, 1
+        jmp  kz_w
+kz_g:   jz   r36, kz_s
+        mov  r2, r36
+        ldd  r1, kw_ev
+        call kad
+        mov  r3, r0
+        li   r4, 0
+        mov  r5, r37
+        li   r1, 24                     ; CALL WaitForMultipleObjects
+        host 7
+        ret
+kz_s:   ldc  r16, 0xFFFFFFFF
+        ne   r17, r37, r16
+        jnz  r17, kz_t
+        li   r37, 10
+kz_t:   mov  r2, r37
+        li   r1, 25                     ; CALL Sleep
+        host 7
+        ret
+kzl:    li   r38, 0                     ; Linux: poll standard input and the watches' descriptors
+kzl_w:  lt   r17, r38, r13
+        jz   r17, kzl_p
+        ldd  r16, kw_hs
+        li   r17, 3
+        shl  r17, r38, r17
+        ldx.64 r39, r16, r17
+        jz   r39, kzl_a
+        mov  r1, r39
+        call kwslotev
+        jz   r17, kzl_n
+        mov  r39, r0
+kzl_a:  ldd  r16, kw_ev                 ; struct pollfd: fd, POLLIN, 0
+        li   r17, 3
+        shl  r17, r36, r17
+        stx.32 r16, r39, r17
+        addi r17, r17, 4
+        li   r18, 1
+        stx.16 r16, r18, r17
+        addi r17, r17, 2
+        li   r18, 0
+        stx.16 r16, r18, r17
+        addi r36, r36, 1
+kzl_n:  addi r38, r38, 1
+        jmp  kzl_w
+kzl_p:  li   r4, -1
+        li   r16, 0
+        lt   r17, r35, r16
+        jnz  r17, kzl_q
+        ldc  r16, 0x7FFFFFFF
+        lt   r17, r16, r35
+        jnz  r17, kzl_q
+        mov  r4, r35
+kzl_q:  ldd  r1, kw_ev
+        call kad
+        mov  r2, r0
+        mov  r3, r36
+        li   r1, 7                      ; SYS poll
+        host 7
+        li   r16, 0
+        le   r17, r16, r0
+        jnz  r17, kzl_r
+        li   r16, -4                    ; EINTR
+        eq   r17, r0, r16
+        jnz  r17, kzl_r
+        ldd  r16, kw_ev
+        li   r17, 0
+        st.64 r16, r17, 0
+        ldc  r17, 10000000
+        st.64 r16, r17, 8
+        mov  r1, r16
+        call kad
+        mov  r2, r0
+        li   r3, 0
+        li   r1, 35                     ; SYS nanosleep
+        host 7
+kzl_r:  ret

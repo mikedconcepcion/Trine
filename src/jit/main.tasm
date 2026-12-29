@@ -1,0 +1,485 @@
+; Trine's JIT, written in Trine. It gives what src/jit*.c gives, byte for byte: the same machine code and the
+; same entry table for every program. Stage 1 is the straight encoder: 28 opcodes (scalar arithmetic,
+; compares, constants, branches, halt and trap), no planner, no cache slots, no loop registers, no twins.
+; Stage 2 adds the transfers (call, ret, tail, callx, tailx, save), the chain, the out-of-line trap blocks,
+; div, mod, rlen, slice, host and ldd: 40 opcodes. Stage 3 adds checked memory at every width, unhoisted, and
+; the lent detours: 56 opcodes. Stage 4 adds copy, alloc.arena, reset, alloc.pool and free: 61 opcodes. Stage
+; 5 adds the span instructions (vsum, vmin, vmax, vsel, vmap, vzip): 70 opcodes, and the machine's features as
+; inputs. Stage 6 adds the floats and the dot products: 87 opcodes.
+;
+; r1 holds IN, an object of 16 words:
+;   +0 the code's words   +8 the entry   +16 functions   +24 exports   +32 flags (0 Win64's prologue, 1 AVX2, 2 FMA)
+;   +40 the output's capacity in bytes   +48 CODE (a word a pc)   +56 CONST (8 bytes each)   +64 FUNCS (a word each)
+;   +72 EXPORTS (each one's word)   +80 OUT (the bytes)   +88 ENT (a word a pc, n_code + 1: offset + 1, 0 none)
+;   +96 the function table's address (a later stage's callx)
+; Each array is a directory of 32 KiB chunks. It returns with r0 the bytes used (0: nothing compiled), or traps user 1
+; when the output is too small: the host lends more and runs it again.
+;
+; Registers:
+;   r0 a result     r1-r7 arguments     r8-r15 kept by whoever saves them     r16-r23 the helpers' scratch
+;   r24 OP   r25 W (the word, sign-extended)   r26 PC   r27 A   r28 B   r29 C   r30-r34 a handler's own
+;   r35 0xFFFFFFFF    r36 15, r37 32767: a byte position's chunk and offset    r38 3    r39 255
+;   r40 IN    r41 CODE    r42 CONST    r43 OUT    r44 N (bytes written)    r45 the output's capacity    r46 ENT
+;   r47 n_code    r48 TGT (a byte a pc: a door)    r49 LBL (a word a pc: its code's offset)
+;   r50 EFIX, r51 their count: the jumps to the region's epilogue (a word each, the rel32's place)
+;   r52 BFIX, r53 their count: the branches inside the region (two words each: the place, the target)
+;   r54 COLD, r55 their count: the budget checks' exits (two words each: the place, the pc)
+;   r56 KIND, r57 AUX: an opcode's handler (0: not compiled) and its byte    r58 Win64
+;   r59 LO, r60 HI: the region    r61 BLK: the block's steps    r62 ST, the state below    r63 the end-of-code label
+; ST: +0 a block has begun   +8 TC, +16 their count: the out-of-line trap blocks (four words each: the place, the
+;   pc, the steps, the code with its lent flags << 8: 1 read, 2 write, 4 copy's registers)   +24 the chain's lea
+;   displacement (the prologue's length less one)   +32 the function table's address   +40 its size   +48 AVX2
+;   +56 FMA   +64..+112 vmap's seven jumps to its end   +128 on: the plan (plan.tasm says it)
+;   +2272 RETS, +2280 their count: a region's rets (four words each: the halt's jz, the pc, the restore's jnz, where
+
+.mem 33554432
+.entry main
+
+.func k_none                    ; the handlers, by KIND (region.tasm)
+.func k_mov
+.func k_li
+.func k_ldc
+.func k_alu
+.func k_mul
+.func k_un
+.func k_sh
+.func k_addi
+.func k_cmp
+.func k_jmp
+.func k_jz
+.func k_stop
+.func k_div                     ; stage 2
+.func k_rlen
+.func k_slice
+.func k_call
+.func k_ret
+.func k_tail
+.func k_callx
+.func k_save
+.func k_ldd
+.func k_ld                      ; stage 3
+.func k_st
+.func k_ldx
+.func k_stx
+.func k_copy                    ; stage 4
+.func k_alloca
+.func k_reset
+.func k_allocp
+.func k_free
+.func k_span                    ; stage 5
+.func k_vsel
+.func k_vmap
+.func k_fbin                    ; stage 6
+.func k_fsqrt
+.func k_fneg
+.func k_i2f
+.func k_f2i
+.func k_fcmp
+.func k_feq
+.func k_s2f
+.func k_f2s
+.func k_vdot
+.func k_vgrp
+.func k_ahd
+.func k_s32r
+.func k_s32s
+.func k_s32f
+.func k_vdn
+
+main:   ldc  r35, 0xFFFFFFFF
+        li   r36, 15
+        li   r37, 32767
+        li   r38, 3
+        li   r39, 255
+        mov  r40, r1
+        ld.64 r47, r40, 0
+        ld.64 r45, r40, 40
+        ld.64 r41, r40, 48
+        ld.64 r42, r40, 56
+        ld.64 r43, r40, 80
+        ld.64 r46, r40, 88
+        ld.64 r16, r40, 32
+        li   r17, 1
+        and  r58, r16, r17
+        li   r44, 0
+        li   r16, 2296                  ; ST
+        alloc.arena r62, r16
+        ld.64 r16, r40, 32              ; the machine's features: AVX2 (bit 1), FMA (bit 2)
+        li   r17, 1
+        shr  r16, r16, r17
+        and  r16, r16, r17              ; ctl:SIMDFLAG
+        st.64 r62, r16, 48
+        ld.64 r16, r40, 32
+        li   r17, 2
+        shr  r16, r16, r17
+        li   r17, 1
+        and  r16, r16, r17              ; ctl:FMAFLAG
+        st.64 r62, r16, 56
+        ld.64 r16, r40, 32              ; a float build (bit 3) on Win64 makes room for xmm6-xmm15
+        li   r17, 3
+        shr  r16, r16, r17
+        and  r16, r16, r58              ; ctl:XFRAME
+        st.64 r62, r16, 2264
+        li   r16, 24                    ; POSIX's prologue is 25 bytes, Win64's 28 (stage 11: push rbp), and 39
+        jz   r58, m_pl                  ; with xmm_enter (stage 13)
+        li   r16, 27
+        ld.64 r17, r62, 2264
+        jz   r17, m_pl
+        li   r16, 38
+m_pl:   st.64 r62, r16, 24
+        ld.64 r16, r40, 96
+        st.64 r62, r16, 32
+        ld.64 r16, r40, 16
+        st.64 r62, r16, 40
+        call tables
+        call longest                    ; the lists below are a region's: sized by the longest, as jit.c's are
+        mov  r8, r0
+        li   r16, 24                    ; ctl:TCLIST TC: 24 a word, as jit_x64.h's JIT_TC_PER_WORD: a word makes up
+                                        ; to 22 (vgroup.f64 with three slots), 16 bytes each; 16 was too few
+                                        ;, 12 before it
+        mul  r16, r8, r16
+        addi r16, r16, 16
+        li   r17, 4
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 8
+        addi r1, r47, 1                 ; TGT: a byte a pc, the sentinel's too
+        call cnew
+        mov  r48, r0
+        addi r16, r47, 1                ; LBL: a word a pc
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        mov  r49, r0
+        li   r16, 6                     ; EFIX: a word's exits, trap blocks and guards' bails, 64 a word: its chunks
+        shl  r16, r8, r16               ; made as they fill (efix_add)
+        addi r16, r16, 64
+        li   r17, 2
+        shl  r1, r16, r17
+        call cdir
+        mov  r50, r0
+        addi r16, r8, 2                 ; BFIX: at most one a word
+        shl  r1, r16, r38
+        call cnew
+        mov  r52, r0
+        add  r16, r8, r8                ; COLD: two a word (a door that is a copy), the head, the end; 16 bytes each
+        addi r16, r16, 4
+        li   r17, 4
+        shl  r1, r16, r17
+        call cnew
+        mov  r54, r0
+        shl  r1, r8, r38                ; the plan's lists (plan.tasm): GS, GC, WM 8 bytes a pc
+        call cnew
+        st.64 r62, r0, 200
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 208
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 248
+        addi r16, r8, 1                 ; LOOPEND a word a pc, one more
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 216
+        addi r1, r8, 1                  ; NEED a byte a pc, one more
+        call cnew
+        st.64 r62, r0, 224
+        addi r16, r8, 2                 ; DD a word a pc, two more
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 240
+        mov  r1, r8                     ; BY a byte a pc
+        call cnew
+        st.64 r62, r0, 1920
+        addi r16, r47, 1                ; LBLB: a word a pc, as LBL
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 232
+        li   r16, 32768                 ; ZERO, then WR, AC, SRC, HD, SR, UNDO
+        alloc.arena r0, r16
+        st.64 r62, r0, 1928
+        mov  r1, r8
+        call cnew
+        st.64 r62, r0, 1936
+        li   r16, 2
+        shl  r1, r8, r16
+        call cnew
+        st.64 r62, r0, 1944
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 1960
+        li   r16, 2
+        shl  r1, r8, r16
+        call cnew
+        st.64 r62, r0, 1976
+        mov  r1, r8
+        call cnew
+        st.64 r62, r0, 1992
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 2024
+        shl  r1, r8, r38                ; NW, needwalk's facts
+        call cnew
+        st.64 r62, r0, 2048
+        shl  r1, r8, r38                ; NA, DCG and DCF (the door cost), then its gains and costs
+        call cnew
+        st.64 r62, r0, 2056
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 2064
+        shl  r1, r8, r38
+        call cnew
+        st.64 r62, r0, 2072
+        li   r16, 1024
+        alloc.arena r0, r16
+        st.64 r62, r0, 2080
+        addi r1, r47, 1                 ; BAILM, TWE, FIX, TWL, the slots a plan takes
+        call cnew
+        st.64 r62, r0, 2104
+        addi r16, r47, 1
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 2112
+        li   r16, 320                   ; FIX: at most JIT_EXITS_PER_WORD (36) a word, 8 bytes each
+        mul  r1, r47, r16
+        call cdir
+        st.64 r62, r0, 2120
+        li   r16, 2
+        shl  r1, r47, r16               ; TWL: at most a region a word
+        addi r1, r1, 16
+        call cdir
+        st.64 r62, r0, 2136
+        li   r16, 3
+        st.64 r62, r16, 2160
+        li   r16, 8                     ; MAPS (256 bytes a map), LOOPOF, RAW, CT
+        shl  r1, r8, r16
+        call cdir
+        st.64 r62, r0, 2192
+        li   r16, 2
+        shl  r1, r8, r16
+        call cnew
+        st.64 r62, r0, 2200
+        li   r16, 1024
+        alloc.arena r0, r16
+        st.64 r62, r0, 2208
+        mov  r1, r8
+        call cnew
+        st.64 r62, r0, 2224
+        li   r16, 2                     ; VIEWOF
+        shl  r1, r8, r16
+        call cnew
+        st.64 r62, r0, 2232
+        addi r16, r47, 1                ; RETS, four words a ret; DOOR, a word a pc
+        li   r17, 4
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 2272
+        addi r16, r47, 1
+        li   r17, 2
+        shl  r1, r16, r17
+        call cnew
+        st.64 r62, r0, 2288
+        call doors
+        li   r8, 0                      ; the regions: maximal runs of compiled opcodes, as jit.c finds them
+m_l:    lt   r16, r8, r47
+        jz   r16, m_done
+        mov  r1, r8
+        call kind_at
+        jnz  r0, m_reg
+        addi r8, r8, 1
+        jmp  m_l
+m_reg:  mov  r59, r8
+m_r2:   addi r8, r8, 1
+        lt   r16, r8, r47
+        jz   r16, m_r3
+        mov  r1, r8
+        call kind_at
+        jnz  r0, m_r2
+m_r3:   mov  r60, r8
+        ld.64 r9, r62, 2128             ; stage 10: a region that kept a jump to its twin is twinned
+        call region
+        ld.64 r16, r62, 2128
+        eq   r16, r16, r9
+        jnz  r16, m_l
+        mov  r1, r59
+        mov  r2, r60
+        li   r3, 2136
+        call padd
+        jmp  m_l
+m_done: call twins
+        ret                             ; a top-level ret ends the run as halt did; the builder calls main
+
+; longest: -> r0 the longest region's length (jit.c's rcap scan)
+longest: save r8, r10
+        li   r8, 0
+        li   r10, 0
+lg_l:   lt   r16, r8, r47
+        jz   r16, lg_d
+        mov  r1, r8
+        call kind_at
+        jnz  r0, lg_r
+        addi r8, r8, 1
+        jmp  lg_l
+lg_r:   mov  r9, r8
+lg_r2:  addi r8, r8, 1
+        lt   r16, r8, r47
+        jz   r16, lg_r3
+        mov  r1, r8
+        call kind_at
+        jnz  r0, lg_r2
+lg_r3:  sub  r16, r8, r9
+        lt   r17, r10, r16
+        jz   r17, lg_l
+        mov  r10, r16
+        jmp  lg_l
+lg_d:   mov  r0, r10
+        ret
+
+; kind_at: r1 a pc -> r0 its opcode's handler, 0 when it is not compiled
+kind_at: mov r2, r1
+        mov  r1, r41
+        call gets32
+        and  r16, r0, r39
+        ldx.8 r0, r56, r16
+        and  r0, r0, r39
+        ret
+
+; tables: KIND and AUX from OPTAB's (opcode, handler, byte) triples
+tables: ldd  r56, kind
+        ldd  r57, aux
+        ldd  r18, optab
+        rlen r19, r18
+        li   r20, 0
+tb_l:   lt   r16, r20, r19
+        jz   r16, tb_d
+        ldx.8 r21, r18, r20
+        and  r21, r21, r39
+        addi r16, r20, 1
+        ldx.8 r22, r18, r16
+        stx.8 r56, r22, r21
+        addi r16, r20, 2
+        ldx.8 r22, r18, r16
+        stx.8 r57, r22, r21
+        addi r20, r20, 3
+        jmp  tb_l
+tb_d:   ld.64 r16, r62, 56              ; without FMA the x16 dot products stay interpreted (jit.c's native_able)
+        jnz  r16, tb_e
+        li   r17, 0
+        li   r16, 0x76
+        stx.8 r56, r17, r16
+        li   r16, 0x78
+        stx.8 r56, r17, r16
+        li   r16, 0x83                  ; vdot2n.f32x16 the same
+        stx.8 r56, r17, r16
+tb_e:   ret
+
+; doors: TGT, as jit.c's is_target: the entry; every jmp, jz, jnz, call and tail target; the word after a call,
+; callx or host; every function-table entry; every export. Over the whole code, compiled or not.
+doors:  save r8, r10
+        mov  r1, r48
+        ld.64 r2, r40, 8
+        li   r3, 1
+        call put8
+        li   r8, 0
+d_l:    lt   r16, r8, r47
+        jz   r16, d_f
+        mov  r1, r41
+        mov  r2, r8
+        call gets32
+        mov  r9, r0
+        and  r10, r9, r39
+        li   r17, 2                     ; jmp 2, jz 3, jnz 4, call 5
+        lt   r16, r10, r17
+        jnz  r16, d_n1
+        li   r17, 5
+        le   r16, r10, r17
+        jnz  r16, d_t
+        li   r17, 90                    ; tail 0x5A
+        eq   r16, r10, r17
+        jz   r16, d_n1
+d_t:    li   r16, 14
+        sar  r16, r9, r16
+        add  r2, r8, r16
+        mov  r1, r48
+        li   r3, 1
+        call put8                       ; ctl:BRDOOR
+d_n1:   li   r17, 5                     ; call
+        eq   r16, r10, r17              ; ctl:CALLDOOR
+        li   r17, 94                    ; callx 0x5E
+        eq   r18, r10, r17
+        or   r16, r16, r18
+        li   r17, 7                     ; host
+        eq   r18, r10, r17
+        or   r16, r16, r18
+        jz   r16, d_nx
+        addi r2, r8, 1
+        lt   r16, r2, r47
+        jz   r16, d_nx
+        mov  r1, r48
+        li   r3, 1
+        call put8
+d_nx:   addi r8, r8, 1
+        jmp  d_l
+d_f:    ld.64 r9, r40, 16               ; the function table
+        ld.64 r10, r40, 64
+        li   r8, 0
+df_l:   lt   r16, r8, r9
+        jz   r16, d_e
+        mov  r1, r10
+        mov  r2, r8
+        call get32
+        mov  r1, r48
+        mov  r2, r0
+        li   r3, 1
+        call put8
+        addi r8, r8, 1
+        jmp  df_l
+d_e:    ld.64 r9, r40, 24               ; the exports
+        ld.64 r10, r40, 72
+        li   r8, 0
+de_l:   lt   r16, r8, r9
+        jz   r16, d_d
+        mov  r1, r10
+        mov  r2, r8
+        call get32
+        mov  r1, r48
+        mov  r2, r0
+        li   r3, 1
+        call put8
+        addi r8, r8, 1
+        jmp  de_l
+d_d:    ret
+
+.data kind
+.zero 256
+.data aux
+.zero 256
+; (opcode, handler, byte): stage 1's 28, stage 2's 12, stage 3's 16, stage 4's 5, stage 5's 9, stage 6's 17. The byte is alu_a's opcode, the unary and shift
+; ModRM, setcc's condition, jz/jnz's jcc when the branch stays in its region, 1 for mod, 1 for callx, or a width.
+.data optab
+.byte 0x10, 1, 0,     0x11, 2, 0,     0x12, 3, 0
+.byte 0x20, 4, 0x03,  0x21, 4, 0x2B,  0x26, 4, 0x23,  0x27, 4, 0x0B,  0x28, 4, 0x33
+.byte 0x22, 5, 0,     0x29, 6, 0xD0,  0x25, 6, 0xD8
+.byte 0x2A, 7, 0xE0,  0x2B, 7, 0xE8,  0x2C, 7, 0xF8,  0x2D, 8, 0
+.byte 0x30, 9, 0x94,  0x31, 9, 0x95,  0x32, 9, 0x9C,  0x33, 9, 0x9E,  0x34, 9, 0x9F,  0x35, 9, 0x9D
+.byte 0x5B, 9, 0x92,  0x5C, 9, 0x96
+.byte 0x02, 10, 0,    0x03, 11, 0x84, 0x04, 11, 0x85, 0x00, 12, 0,    0x01, 12, 0
+.byte 0x23, 13, 0,    0x24, 13, 1,    0x4A, 14, 0,    0x48, 15, 0,    0x07, 12, 0
+.byte 0x05, 16, 0,    0x06, 17, 0,    0x5A, 18, 0,    0x5E, 19, 1,    0x5F, 19, 0,    0x59, 20, 0,    0x5D, 21, 0
+.byte 0x40, 22, 1,    0x41, 22, 2,    0x42, 22, 4,    0x43, 22, 8,    0x44, 23, 1,    0x45, 23, 2,    0x46, 23, 4
+.byte 0x47, 23, 8,    0x53, 24, 1,    0x54, 24, 2,    0x55, 24, 4,    0x50, 24, 8,    0x56, 25, 1,    0x57, 25, 2
+.byte 0x58, 25, 4,    0x51, 25, 8
+.byte 0x49, 26, 0,    0x4B, 27, 0,    0x4E, 28, 0,    0x4C, 29, 0,    0x4D, 30, 0
+.byte 0x70, 31, 0,    0x71, 31, 1,    0x72, 31, 2,    0x73, 31, 1,    0x74, 31, 2,    0x79, 32, 0,    0x7A, 32, 0
+.byte 0x7B, 33, 1,    0x7C, 33, 0
+.byte 0x60, 34, 0x58, 0x61, 34, 0x5C, 0x62, 34, 0x59, 0x63, 34, 0x5E, 0x6A, 35, 0,    0x64, 36, 0,    0x65, 37, 0
+.byte 0x66, 38, 0,    0x67, 39, 0x97, 0x68, 39, 0x93, 0x69, 40, 0,    0x6B, 41, 0,    0x6C, 42, 0,    0x75, 43, 0
+.byte 0x76, 43, 0,    0x77, 43, 0,    0x78, 43, 0
+.byte 0x7D, 44, 0
+.byte 0x7E, 45, 0
+.byte 0x7F, 46, 0,    0x80, 46, 0,    0x81, 47, 0,    0x82, 48, 0
+.byte 0x83, 49, 0

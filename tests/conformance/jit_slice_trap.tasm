@@ -1,0 +1,20 @@
+; slice's trap inside a register-allocated loop. X is 16 bytes and the slice length m runs 7, 12, 17: on
+; the third pass slice traps at pc 7 (17 > 16). The trap must write the loop's registers back and count the slice
+; itself, as the interpreter does: acc = 7 + 12 = 19, i = 2, m = 17, r8 the 12-byte slice.
+; Steps: 7 before the loop, 7 + 7 for two passes, 1 for the slice: 22.
+.mem 4096
+        li   r1, 16
+        alloc.arena r2, r1       ; pc 1: X, offset 8
+        li   r3, 7               ; m
+        li   r4, 0               ; i
+        li   r5, 6               ; n
+        li   r6, 0               ; acc
+        li   r11, 5
+loop:   slice r8, r2, r3         ; pc 7
+        rlen r9, r8
+        add  r6, r6, r9
+        add  r3, r3, r11
+        addi r4, r4, 1
+        lt   r10, r4, r5
+        jnz  r10, loop           ; pc 13
+        halt

@@ -1,0 +1,13 @@
+; n = 8,192 traps span (9) at the cost of one step, before the operation (9 here, itself a
+; verb trap) and before either reference (both null): no object holds more than 8,191 elements.
+.mem 4096
+        jmp  go
+go:     li   r1, 0
+        li   r2, 0
+        li   r3, 0
+        li   r4, 0
+        li   r5, 8192
+        li   r6, 9
+        li   r7, 1
+        vmap.i64 r1, r3, r5             ; pc 8
+        halt
