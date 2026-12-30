@@ -1,11 +1,12 @@
 ; src/exe/kwatch.tasm: K's WATCH (SPEC 11.11), as host/watch.c does it, joined after
 ; kwait.tasm in K with files (k_fs and the slots: kfile.tasm's header); kpend.tasm keeps the paths that may have
-; changed. Windows: an overlapped ReadDirectoryChangesW over the whole tree into a 65,520-byte buffer (a pool
-; object holds at most 65,534; watch.c's is 65,536), armed again after each batch. Linux: one inotify watch per
-; directory, added down the tree (links not followed) from a list of directories still to watch rather than by
-; recursion, and a new directory added as it appears.
+; changed; kwplace.tasm asks where the grant is.
+; Windows: an overlapped ReadDirectoryChangesW over the whole tree into a 65,520-byte buffer (a pool object holds at
+; most 65,534; watch.c's is 65,536), armed again after each batch. Linux: one inotify watch per directory, added down
+; the tree (links not followed) from a list of directories still to watch rather than by recursion, and a new
+; directory added as it appears.
 ;
-; A watch's state, a pool object of 176 bytes (every allocation counted: klist.tasm's klal): +0 the directory's
+; A watch's state, a pool object of 208 bytes (every allocation counted: klist.tasm's klal): +0 the directory's
 ;   handle (Windows) or inotify's descriptor (Linux, -1 until there is one)  +8 the event (Windows) or the
 ;   directories watched (Linux: an index of entries, +0 the watch's number, +8 the last walk that met it, +17 the
 ;   path below the grant)
@@ -14,7 +15,11 @@
 ;   walk's number (Linux: kwsync)  +80 and +120 READ's buffer and count (kwread)  +88 an OVERLAPPED (Windows, 32
 ;   bytes) or (Linux; watch.c's words) owed, +96 this drain's walks for overflows, +104 its reads,
 ;   +112 away, +128 and +136 the grant's directory's device and inode when last walked, +144 late, +152 lame,
-; +160 told and +168 drops, of the drain in hand.
+;   +160 told and +168 drops, of the drain in hand, +184 the watches above the grant (kwabove).
+; And on Windows: +64 the parent's handle  +72 1 while its read is armed  +128 its OVERLAPPED  +160 1 while
+;   the grant's path leads to no directory of its own (the parent alone is open then)  +168 the open directory's final
+;   path  +176 the parent's buffer  +200 1 while the parent is not watched ('*' alone is said then). A handle that is
+;   not open is -1. On Linux +192 when the directories above that are not watched last changed (kwunw).
 ; Registers: r32 the watch's state; the drains r33-r39; kwadd r9-r15 and r20-r29.
 
 .data kw_sv
@@ -42,16 +47,23 @@ kwh_f:  li   r17, 64
         jz   r17, kwh_g
         addi r39, r39, 1
         jmp  kwh_f
-kwh_g:  li   r1, 176
+kwh_g:  li   r1, 208
         call klal
         li   r16, -1
         eq   r17, r0, r16
         jnz  r17, kv_io
         mov  r32, r0
         st.64 r32, r33, 56              ; the grant's real path (on both systems, for kwout)
-        jz   r61, kwh_b
-        li   r16, -1                    ; Linux: no descriptor yet
+        li   r16, -1                    ; nothing open yet
         st.64 r32, r16, 0
+        jnz  r61, kwh_b
+        st.64 r32, r16, 64
+        li   r1, 16384
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwh_x
+        st.64 r32, r0, 176
 kwh_b:  ldc  r1, 65520
         call klal
         li   r16, -1
@@ -59,41 +71,16 @@ kwh_b:  ldc  r1, 65520
         jnz  r17, kwh_x
         st.64 r32, r0, 24
         jnz  r61, kwh_l
-        mov  r1, r33                    ; Windows: the directory, opened to read its changes
-        rlen r2, r33
-        ld.64 r3, r63, 32
-        call ku16
-        li   r16, 0
-        lt   r17, r0, r16
-        jnz  r17, kwh_x
-        ld.64 r1, r63, 32
-        call kad
-        mov  r2, r0
-        li   r3, 1                      ; FILE_LIST_DIRECTORY
-        li   r4, 7                      ; shared to read, write and delete
-        li   r5, 0
-        li   r6, 3                      ; OPEN_EXISTING
-        ldc  r7, 0x42000000             ; FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED
-        li   r8, 0
-        li   r1, 10                     ; CALL CreateFileW
-        host 7
-        st.64 r32, r0, 0
-        li   r2, 0
+        li   r2, 0                      ; Windows
         li   r3, 1                      ; reset by hand
         li   r4, 0
         li   r5, 0
         li   r1, 26                     ; CALL CreateEventW
         host 7
         st.64 r32, r0, 8
-        ld.64 r16, r32, 0
-        li   r17, -1
-        eq   r17, r16, r17
-        jnz  r17, kwh_x
-        ld.64 r16, r32, 8
-        jz   r16, kwh_x
-        call kwarm
-        ld.64 r16, r32, 16
-        jz   r16, kwh_x
+        jz   r0, kwh_x
+        call kgopen                     ; the directory and its parent, opened to read their changes
+        jz   r0, kwh_x
         jmp  kwh_k
 kwh_l:  st.64 r32, r33, 56              ; Linux: inotify, and the tree from the grant down
         ldc  r2, 0x80800                ; IN_NONBLOCK | IN_CLOEXEC
@@ -109,6 +96,9 @@ kwh_l:  st.64 r32, r33, 56              ; Linux: inotify, and the tree from the 
         eq   r17, r0, r16
         jnz  r17, kwh_x
         st.64 r32, r0, 8
+        call kwabove                    ; before the first look, so a move from now on is told
+        call kwunw
+        st.64 r32, r0, 192
         call kwstat
         jnz  r0, kwh_m
         st.64 r32, r24, 128
@@ -131,8 +121,8 @@ kwh_k:  li   r16, 24
         mov  r1, r39
         ret
 
-; kwarm: the watch r32's read armed (watch.c's arm): its event reset, ReadDirectoryChangesW over the tree; if the
-; system refuses, too much changed. Uses r0-r9, r16-r17.
+; kwarm: the watch r32's read armed (watch.c's arm): its event reset, ReadDirectoryChangesW over the tree -> r17 1, or 0
+; if the system refuses. Uses r0-r9, r16.
 kwarm:  ld.64 r2, r32, 8
         li   r1, 27                     ; CALL ResetEvent
         host 7
@@ -161,41 +151,23 @@ kwarm:  ld.64 r2, r32, 8
         li   r16, 0
         ne   r17, r17, r16
         st.64 r32, r17, 16
-        jz   r17, kpover
         ret
 
-; kwfree: the watch r32 closed and freed (watch.c's tsh_watch_close): on Windows a read still armed is cancelled,
-; and waited for, before its buffer goes. Uses r0-r12, r16-r17.
+; kwfree: the watch r32 closed and freed (watch.c's tsh_watch_close). Uses r0-r12, r16-r17, r20 and r31.
 kwfree: jnz  r61, kwf_l
-        ld.64 r16, r32, 16
-        jz   r16, kwf_h
-        mov  r1, r32
-        call kad
-        addi r3, r0, 88
-        ld.64 r2, r32, 0
-        li   r1, 30                     ; CALL CancelIoEx
-        host 7
-        mov  r1, r32
-        call kad
-        addi r3, r0, 88
-        ld.64 r2, r32, 0
-        mov  r4, r62
-        li   r5, 1
-        li   r1, 29                     ; CALL GetOverlappedResult
-        host 7
-kwf_h:  ld.64 r2, r32, 0
+        call kgshut
+        ld.64 r2, r32, 8
         jz   r2, kwf_e
-        li   r16, -1
-        eq   r17, r2, r16
-        jnz  r17, kwf_e
         li   r1, 14                     ; CALL CloseHandle
         host 7
-kwf_e:  ld.64 r2, r32, 8
-        jz   r2, kwf_p
-        li   r1, 14                     ; CALL CloseHandle
-        host 7
+kwf_e:  ld.64 r1, r32, 176
+        jz   r1, kwf_p
+        call klfr
         jmp  kwf_p
-kwf_l:  ld.64 r2, r32, 0                ; Linux: the descriptor, and the directories' entries
+kwf_l:  ld.64 r1, r32, 184
+        jz   r1, kwf_c
+        call klfr
+kwf_c:  ld.64 r2, r32, 0                ; Linux: the descriptor, and the directories' entries
         li   r16, 0
         lt   r17, r2, r16
         jnz  r17, kwf_d
@@ -284,32 +256,27 @@ kwe_r:  ret
 ; kwdrain: the watch r32's events taken into its set (watch.c's tsh_watch_ready, without its answer).
 kwdrain:
         jnz  r61, kdl
-kdw:    ld.64 r16, r32, 16              ; Windows: while a read is armed and has finished
-        jz   r16, kdw_r
-        ld.64 r2, r32, 8
-        li   r3, 0
-        li   r1, 23                     ; CALL WaitForSingleObject
-        host 7
-        ldc  r16, 0xFFFFFFFF
-        and  r17, r0, r16
-        jnz  r17, kdw_r
+        ld.64 r16, r32, 160             ; Windows. away: is it there again?
+        jz   r16, kdw
+        call kgshut
+        call kgopen
+        jz   r0, kdw_r
         li   r16, 0
-        st.64 r60, r16, 0
-        mov  r1, r32
-        call kad
-        addi r3, r0, 88
+        st.64 r32, r16, 160
+        jmp  kpover
+kdw:    li   r39, 0                     ; the reads of the grant and of its parent, until neither has finished
+kdw_l:  li   r1, 88
         ld.64 r2, r32, 0
-        mov  r4, r62
-        li   r5, 0
-        li   r1, 29                     ; CALL GetOverlappedResult
-        host 7
-        ldc  r16, 0xFFFFFFFF
-        and  r17, r0, r16
-        jz   r17, kdw_o
-        ld.32 r34, r60, 0
-        and  r34, r34, r16              ; the bytes
+        call kgdone
+        mov  r38, r0
+        jz   r0, kdw_v
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kgmove                ; failed: the directory is deleted
+        ld.64 r16, r32, 200
+        jnz  r16, kdw_o
         jnz  r34, kdw_p
-kdw_o:  call kpover                     ; failed or empty: too much changed
+kdw_o:  call kpover                     ; empty: too much changed; or the parent not watched: whose it is is not known
         jmp  kdw_a
 kdw_p:  ld.64 r33, r32, 24              ; each FILE_NOTIFY_INFORMATION in turn
         li   r35, 0
@@ -369,7 +336,20 @@ kdw_n:  ldx.32 r16, r33, r35            ; the next entry
         add  r35, r35, r16
         jmp  kdw_e
 kdw_a:  call kwarm
-        jmp  kdw
+        jz   r17, kgmove
+kdw_v:  call kgup                       ; the parent's after it: a move is told before what happened after it
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kgmove
+        or   r38, r38, r0
+        jz   r38, kdw_w
+        addi r39, r39, 1
+        li   r16, 64                    ; a writer that goes on is no reason to stay
+        ne   r17, r39, r16
+        jnz  r17, kdw_l
+        call kpover
+kdw_w:  call kgsame
+        jz   r17, kgmove
 kdw_r:  ret
 kdl:    li   r16, 0
         st.64 r32, r16, 96
@@ -456,7 +436,12 @@ kdl_v:  li   r16, 1
         st.64 r32, r16, 88
         jmp  kdl_x
 kdl_w:  mov  r1, r36
-        call kwdir
+        li   r16, 0x800                 ; IN_MOVE_SELF of a directory above the grant: the grant moved
+        and  r17, r38, r16
+        jz   r17, kdl_u
+        call kwisup
+        jnz  r17, kdl_o
+kdl_u:  call kwdir
         li   r16, -1
         eq   r17, r0, r16
         jnz  r17, kdl_e
@@ -518,7 +503,7 @@ kdl_h:  ldc  r16, 0x40000000            ; a directory made, gone or moved (IN_CR
 kdl_j:  mov  r1, r36
         li   r16, 576
         and  r2, r38, r16               ; gone or moved away: its watches go first
-        call kwsync
+kdl_z:  call kwsync
         jz   r0, kdl_e
         call kpover                     ; past the limit: a rescan
         jmp  kdl_e
@@ -536,8 +521,13 @@ kdl_c:  lt   r17, r22, r21
         stx.8 r20, r16, r22
         addi r22, r22, 1
         jmp  kdl_c
-kdl_p:  mov  r1, r21
+kdl_p:  mov  r36, r21
+        mov  r1, r21
         call kpadd
+        mov  r1, r36
+        li   r16, 0x800                 ; it moved, and is still watched: a walk met it in a new directory
+        and  r2, r38, r16               ; before this was read. It may have been outside since: its watches hold that
+        jnz  r2, kdl_z
         jmp  kdl_e
 kdl_o:  li   r16, 1                     ; the grant itself went away: one look, when the queue is empty, however often
         st.64 r32, r16, 160
@@ -557,16 +547,10 @@ kdl_t:  ld.64 r16, r32, 96
         li   r1, 1
         call kwlook
         jmp  kdl_g
-kdl_x:  ld.64 r16, r32, 160
-        jz   r16, kdl_k
-        ld.64 r17, r32, 112
-        jnz  r17, kdl_k
-        st.64 r32, r16, 88              ; no walk was left for it: the next drain walks first
-        call kpover
-kdl_k:  ld.64 r16, r32, 104             ; a drain that read anything looks again before a name is given
+kdl_x:  ld.64 r16, r32, 104             ; a drain that read anything looks again before a name is given
         li   r17, 2
         lt   r17, r16, r17
-        li   r1, 0
+        ld.64 r1, r32, 160              ; told, and no look was left for it above
         jz   r17, kwlook
         ret
 

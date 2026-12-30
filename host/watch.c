@@ -106,6 +106,8 @@ struct TshWatch {
     int late;                   /* The tree was walked and the queue not empty since: `*`, and no names */
     int lame;                   /* the last walk of the tree, or one since, left something unwatched */
     unsigned drops;             /* watches taken away */
+    int *up; size_t nup;        /* The watches of the directories above the grant; -1: not watched */
+    uint64_t above;             /* and when those that are not last changed (above) */
 };
 
 static char *rel_join(const char *a, const char *b, size_t blen)
@@ -254,6 +256,56 @@ static int resync(TshWatch *w, const char *rel, int left)
     return rc;
 }
 
+/* The directories above the grant, each watched for its own move and nothing else: one that is moved away
+ * and back between two drains leaves no other trace, and what was made in the grant meanwhile would be named. A walk
+ * follows, which gives one that a bind mount shows below the grant too its own events again. */
+static void watch_up(TshWatch *w)
+{
+#ifndef TRINE_HOST_CTL_WATCHSTAY    /* CONTROL ONLY when defined: nothing above the grant is watched, as before */
+    size_t n = 0, cap = 1, was = w->nup;
+    for (const char *p = w->root; *p; p++) cap += *p == '/';
+    int *up = malloc(cap * sizeof *up), *old = w->up;
+    if (!up) return;                                           /* the ones there are stay */
+    for (char *p = w->root + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        up[n++] = inotify_add_watch(w->fd, w->root, IN_MOVE_SELF | IN_ONLYDIR | IN_DONT_FOLLOW);
+        *p = '/';
+    }
+    w->up = up; w->nup = n;
+    for (size_t i = 0; i < was; i++) {
+        size_t k = 0;
+        while (k < n && up[k] != old[i]) k++;
+        if (k == n && !dir_of(w, old[i])) inotify_rm_watch(w->fd, old[i]);
+    }
+    free(old);
+#else
+    (void)w;
+#endif
+}
+
+/* One that the user may not read, or past the system's watches, is not watched. Its move changes its ctime, and so does
+ * what is made in it: any change of those is taken for a move. 0 if all are watched. */
+static uint64_t above(TshWatch *w)
+{
+    uint64_t s = 0;
+    size_t k = 0;
+    for (char *p = w->root + 1; *p && k < w->nup; p++) {
+        struct stat st;
+        if (*p != '/' || w->up[k++] >= 0) continue;
+        *p = 0;
+        if (lstat(w->root, &st) == 0) s = (s + (uint64_t)st.st_ctim.tv_sec) * 1000003u + (uint64_t)st.st_ctim.tv_nsec;
+        *p = '/';
+    }
+    return s;
+}
+
+static int is_up(const TshWatch *w, int wd)
+{
+    for (size_t i = 0; i < w->nup; i++) if (w->up[i] == wd) return 1;
+    return 0;
+}
+
 /* Does the grant's path still lead to the directory that is watched? inotify tells of a directory that it
  * was moved or deleted, but not of its parent's move, and never of what has taken its place. So each drain looks, and
  * once more, when the queue is empty, if the directory said so itself (`told`: a new one may have got the old one's
@@ -269,7 +321,9 @@ static void look(TshWatch *w, int told)
         w->away = 1;
         return;
     }
-    if (!told && !w->away && st.st_dev == w->dev && st.st_ino == w->ino) return;
+    if (!told && !w->away && st.st_dev == w->dev && st.st_ino == w->ino && above(w) == w->above) return;
+    watch_up(w);                                               /* before the walk: a move from now on is told */
+    w->above = above(w);
     w->dev = st.st_dev; w->ino = st.st_ino;
     w->away = w->owed = 0;
     tsh_pend_over(&w->pend);
@@ -283,6 +337,8 @@ int64_t tsh_watch_open(const char *real, TshWatch **out)
     w->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     w->root = rel_join("", real, strlen(real));
     if (w->fd < 0 || !w->root) { tsh_watch_close(w); return TSH_IO; }
+    watch_up(w);
+    w->above = above(w);
     struct stat st;
     if (lstat(w->root, &st) == 0) { w->dev = st.st_dev; w->ino = st.st_ino; }
     if (add_tree(w, "")) { tsh_watch_close(w); return TSH_LIMIT; }   /* past the system's watches */
@@ -295,7 +351,7 @@ void tsh_watch_close(TshWatch *w)
     if (!w) return;
     if (w->fd >= 0) close(w->fd);
     for (size_t i = 0; i < w->nd; i++) free(w->d[i].rel);
-    free(w->d); free(w->root);
+    free(w->d); free(w->root); free(w->up);
     tsh_pend_free(&w->pend);
     free(w);
 }
@@ -353,6 +409,7 @@ int tsh_watch_ready(TshWatch *w)
                 continue;
             }
             Dir *d = dir_of(w, ev->wd);
+            if ((ev->mask & IN_MOVE_SELF) && is_up(w, ev->wd)) { told = 1; continue; }
             if (!d) continue;
             int top = !d->rel[0];
             if (ev->mask & IN_IGNORED) { free(d->rel); *d = w->d[--w->nd]; if (top) told = 1; continue; }
@@ -369,12 +426,21 @@ int tsh_watch_ready(TshWatch *w)
                 if (dir && (ev->mask & walk) && resync(w, rel, left))
                     tsh_pend_over(&w->pend);           /* a new directory past the limit: rescan */
                 free(rel);
-            } else if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) tsh_pend_add(&w->pend, d->rel, strlen(d->rel));
+            } else if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) {
+                tsh_pend_add(&w->pend, d->rel, strlen(d->rel));
+#ifndef TRINE_HOST_CTL_WATCHSTAY
+                /* It moved, and is still watched: a walk met it in a new directory before its move was read.
+                 * It may have been outside since: its watches, and those below it, hold what happened there */
+                if (!(ev->mask & IN_MOVE_SELF)) continue;
+                char *rel = rel_join("", d->rel, strlen(d->rel));
+                if (!rel || resync(w, rel, 1)) tsh_pend_over(&w->pend);
+                free(rel);
+#endif
+            }
         }
     }
 out:
-    if (told && !w->away) { w->owed = 1; tsh_pend_over(&w->pend); }
-    if (seen) look(w, 0);
+    if (seen) look(w, told);                               /* told: no look was left for it in the loop */
     return tsh_pend_has(&w->pend);
 }
 
@@ -388,7 +454,18 @@ int tsh_watch_fd(TshWatch *w) { return w->fd; }
 #define FILTER (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | \
                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION)
 
-struct TshWatch { TshPend pend; HANDLE dir, ev; OVERLAPPED ov; int armed; char *root; DWORD buf[16384]; };
+/* Windows ties a watch to the directory, not to its name, and says nothing when that directory is moved
+ * itself. So its parent is watched too, for the names of directories alone (`up`), and every drain asks where the open
+ * directory is now: its final path must be what it was (`now`: the grant's path, but for the case of its letters).
+ * While a directory is open the system lets no directory above it be renamed. */
+struct TshWatch {
+    TshPend pend; HANDLE dir, up, ev;
+    OVERLAPPED ov, upov; int armed, uparmed;
+    int away;                          /* the grant's path leads to no directory of its own now: `dir` is not open */
+    int blind;                         /* the parent is not watched: a move out and back would not be seen: `*` alone */
+    char *root, *now;
+    DWORD buf[16384], upbuf[4096];
+};
 
 /* A name that is a link (a junction, a symbolic link) whose real place is outside the grant, or
  * nowhere. OPEN denies it and a listing hides it, so a watch does not name it. `rel` as Windows gave it. */
@@ -407,29 +484,159 @@ static int link_out(TshWatch *w, const char *rel)
 #endif
 }
 
-static void arm(TshWatch *w)
+/* One event serves both reads, and arming either clears it: a drain that armed one looks at both again before it
+ * ends. */
+static int arm(TshWatch *w)
 {
     ResetEvent(w->ev);
     memset(&w->ov, 0, sizeof w->ov);
     w->ov.hEvent = w->ev;
-    w->armed = ReadDirectoryChangesW(w->dir, w->buf, sizeof w->buf, TRUE, FILTER, NULL, &w->ov, NULL) != 0;
-    if (!w->armed) tsh_pend_over(&w->pend);
+    return w->armed = ReadDirectoryChangesW(w->dir, w->buf, sizeof w->buf, TRUE, FILTER, NULL, &w->ov, NULL) != 0;
+}
+
+static int arm_up(TshWatch *w)
+{
+    ResetEvent(w->ev);
+    memset(&w->upov, 0, sizeof w->upov);
+    w->upov.hEvent = w->ev;
+    return w->uparmed = ReadDirectoryChangesW(w->up, w->upbuf, sizeof w->upbuf, FALSE, FILE_NOTIFY_CHANGE_DIR_NAME,
+                                              NULL, &w->upov, NULL) != 0;
+}
+
+static HANDLE open_dir(const char *path)
+{
+    wchar_t *wide = tsh_wide(path);
+    HANDLE h = !wide ? INVALID_HANDLE_VALUE :
+        CreateFileW(wide, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    free(wide);
+    return h;
+}
+
+/* A read cancelled, and waited for: its buffer must not be written after it is freed or used again. The event may have
+ * been set by the other read, so the read itself is asked (GetOverlappedResult would take the event's word). */
+static void stop(TshWatch *w, HANDLE h, OVERLAPPED *ov)
+{
+    CancelIoEx(h, ov);
+    while (!HasOverlappedIoCompleted(ov)) { WaitForSingleObject(w->ev, INFINITE); ResetEvent(w->ev); }
+}
+
+/* Both directories closed, and the event cleared: a WAIT must be able to sleep on it. */
+static void shut(TshWatch *w)
+{
+    if (w->armed) stop(w, w->dir, &w->ov);
+    if (w->uparmed) stop(w, w->up, &w->upov);
+    if (w->dir != INVALID_HANDLE_VALUE) CloseHandle(w->dir);
+    if (w->up != INVALID_HANDLE_VALUE) CloseHandle(w->up);
+    w->dir = w->up = INVALID_HANDLE_VALUE;
+    w->armed = w->uparmed = 0;
+    free(w->now); w->now = NULL;
+    if (w->ev) ResetEvent(w->ev);
+}
+
+/* The bytes of the grant's path up to its parent, with the '\\'; 0 for what has none: a drive's top, or a share's. */
+static size_t parent(const char *root)
+{
+    size_t n = strlen(root), seps = 0;
+    for (const char *p = root; *p; p++) seps += *p == '\\';
+    if (n && root[n - 1] == '\\') return 0;
+    if (!strncmp(root, "\\\\?\\UNC\\", 8) && seps == 5) return 0;
+    while (n && root[n - 1] != '\\') n--;
+    return n;
+}
+
+static void open_up(TshWatch *w)
+{
+    size_t n = parent(w->root);
+    w->blind = n != 0;
+    if (!n) return;
+    char c = w->root[n];
+    w->root[n] = 0;
+    w->up = open_dir(w->root);
+    w->root[n] = c;
+    if (w->up != INVALID_HANDLE_VALUE && arm_up(w)) w->blind = 0;
+}
+
+/* Is the open directory the grant's own, not behind a link? Its final path, kept, or NULL. */
+static char *own(TshWatch *w, HANDLE h)
+{
+    char *now = tsh_final_path(h);
+    if (now && strlen(now) == strlen(w->root) && tsh_below(now, w->root, 1)) return now;
+    free(now);
+    return NULL;
+}
+
+/* The grant's directory opened by its path, and its parent, once that cannot be renamed any more; 1, or 0 and nothing
+ * is open. The parent is armed before it is asked where the directory is, so a move from then on is told. */
+static int open_own(TshWatch *w)
+{
+    w->dir = open_dir(w->root);
+    if (w->dir == INVALID_HANDLE_VALUE) return 0;
+    open_up(w);
+    w->now = own(w, w->dir);
+    if (w->now && arm(w)) return 1;
+    shut(w);
+    return 0;
+}
+
+/* The same; or 0, and the parent alone is open and armed, if it is there: what comes into it wakes a WAIT. The grant's
+ * directory may have come before that was armed, so it is looked for once more. */
+static int open_grant(TshWatch *w)
+{
+    for (int i = 0; i < 8; i++) {
+        if (open_own(w)) return 1;
+        open_up(w);
+        HANDLE h = w->uparmed ? open_dir(w->root) : INVALID_HANDLE_VALUE;
+        if (h == INVALID_HANDLE_VALUE) return 0;
+        char *now = own(w, h);
+        CloseHandle(h);
+        if (!now) return 0;
+        free(now);
+        shut(w);
+    }
+    tsh_pend_over(&w->pend);           /* it comes and goes: the program asks again */
+    return 0;
+}
+
+/* Does an entry of the parent's name the grant's own directory? It may give a short name (SHORTN~1), and its letters in
+ * another case: what cannot be told apart from the grant's name is taken for it. That costs a `*`. */
+static int own_name(const wchar_t *nm, size_t n, const wchar_t *own, size_t nown)
+{
+    for (size_t i = 0; i < n && n <= 12; i++) if (nm[i] == L'~') return 1;
+    if (n != nown) return 0;
+    for (size_t i = 0; i < n; i++) {
+        wchar_t a = nm[i], b = own[i];
+        if (a >= L'A' && a <= L'Z') a += 32;
+        if (b >= L'A' && b <= L'Z') b += 32;
+        if (a != b && a < 128 && b < 128) return 0;
+    }
+    return 1;
+}
+
+static int up_tells(TshWatch *w, DWORD got)
+{
+    const char *base = strrchr(w->root, '\\');
+    wchar_t *own = got ? tsh_wide(base + 1) : NULL;
+    int tells = !own;                  /* overflowed, or no memory: not known */
+    for (const uint8_t *p = (const uint8_t *)w->upbuf; !tells; ) {
+        const FILE_NOTIFY_INFORMATION *fi = (const FILE_NOTIFY_INFORMATION *)p;
+        tells = own_name(fi->FileName, fi->FileNameLength / sizeof(WCHAR), own, wcslen(own));
+        if (!fi->NextEntryOffset) break;
+        p += fi->NextEntryOffset;
+    }
+    free(own);
+    return tells;
 }
 
 int64_t tsh_watch_open(const char *real, TshWatch **out)
 {
     TshWatch *w = calloc(1, sizeof *w);
-    wchar_t *wide = tsh_wide(real);
-    if (!w || !wide) { free(w); free(wide); return TSH_IO; }
+    if (!w) return TSH_IO;
+    w->dir = w->up = INVALID_HANDLE_VALUE;
     w->root = malloc(strlen(real) + 1);
     if (w->root) strcpy(w->root, real);
-    w->dir = CreateFileW(wide, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
-    free(wide);
     w->ev = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (w->dir == INVALID_HANDLE_VALUE || !w->ev) { tsh_watch_close(w); return TSH_IO; }
-    arm(w);
-    if (!w->armed) { tsh_watch_close(w); return TSH_IO; }
+    if (!w->root || !w->ev || !open_grant(w)) { tsh_watch_close(w); return TSH_IO; }
     *out = w;
     return 0;
 }
@@ -437,41 +644,74 @@ int64_t tsh_watch_open(const char *real, TshWatch **out)
 void tsh_watch_close(TshWatch *w)
 {
     if (!w) return;
-    if (w->armed) {                    /* the buffer must not be written after it is freed */
-        DWORD got;
-        CancelIoEx(w->dir, &w->ov);
-        GetOverlappedResult(w->dir, &w->ov, &got, TRUE);
-    }
-    if (w->dir && w->dir != INVALID_HANDLE_VALUE) CloseHandle(w->dir);
+    shut(w);
     if (w->ev) CloseHandle(w->ev);
     tsh_pend_free(&w->pend);
     free(w->root);
     free(w);
 }
 
+/* A read that has finished: 1, and its bytes; 0 while it waits; -1 if it failed (its directory is deleted). */
+static int done(HANDLE h, OVERLAPPED *ov, DWORD *got)
+{
+    *got = 0;
+    if (GetOverlappedResult(h, ov, got, FALSE)) return 1;
+    return GetLastError() == ERROR_IO_INCOMPLETE ? 0 : -1;
+}
+
+static void take(TshWatch *w, DWORD got)
+{
+    if (got == 0 || w->blind) { tsh_pend_over(&w->pend); return; }     /* overflowed, or whose it is is not known */
+    const uint8_t *p = (const uint8_t *)w->buf;
+    for (;;) {
+        const FILE_NOTIFY_INFORMATION *fi = (const FILE_NOTIFY_INFORMATION *)p;
+        char *rel = tsh_utf8(fi->FileName, (int)(fi->FileNameLength / sizeof(WCHAR)));
+        if (rel) {
+            if (!link_out(w, rel)) {
+                for (char *c = rel; *c; c++) if (*c == '\\') *c = '/';
+                tsh_pend_add(&w->pend, rel, strlen(rel));
+            }
+            free(rel);
+        }
+        if (!fi->NextEntryOffset) break;
+        p += fi->NextEntryOffset;
+    }
+}
+
+/* Both reads taken until neither has anything (the parent's after the grant's: a move is told before what
+ * happened after it), then the look at where the directory is. If it moved, or that is not known, no name collected so
+ * far is given: `*`, and the grant's path opened anew. */
 int tsh_watch_ready(TshWatch *w)
 {
-    while (w->armed && WaitForSingleObject(w->ev, 0) == WAIT_OBJECT_0) {
-        DWORD got = 0;
-        if (!GetOverlappedResult(w->dir, &w->ov, &got, FALSE) || got == 0) tsh_pend_over(&w->pend);  /* overflowed */
-        else {
-            const uint8_t *p = (const uint8_t *)w->buf;
-            for (;;) {
-                const FILE_NOTIFY_INFORMATION *fi = (const FILE_NOTIFY_INFORMATION *)p;
-                char *rel = tsh_utf8(fi->FileName, (int)(fi->FileNameLength / sizeof(WCHAR)));
-                if (rel) {
-                    if (!link_out(w, rel)) {
-                        for (char *c = rel; *c; c++) if (*c == '\\') *c = '/';
-                        tsh_pend_add(&w->pend, rel, strlen(rel));
-                    }
-                    free(rel);
-                }
-                if (!fi->NextEntryOffset) break;
-                p += fi->NextEntryOffset;
-            }
-        }
-        arm(w);
+    int told = 0, any = 1;
+    if (w->away) {
+        shut(w);
+        if (open_grant(w)) { w->away = 0; tsh_pend_over(&w->pend); }
+        return tsh_pend_has(&w->pend);
     }
+    for (int pass = 0; any && !told; pass++) {
+        DWORD got;
+        int r = done(w->dir, &w->ov, &got);
+        any = r != 0;
+        if (r > 0) take(w, got);
+        if (r < 0 || (r > 0 && !arm(w))) { w->armed = 0; told = 1; }
+        r = w->uparmed ? done(w->up, &w->upov, &got) : 0;
+        any |= r != 0;
+        if (r < 0) w->uparmed = 0;
+        if (r < 0 || (r > 0 && (up_tells(w, got) || !arm_up(w)))) told = 1;
+        if (pass == 63) { tsh_pend_over(&w->pend); break; }    /* a writer that goes on is no reason to stay */
+    }
+    char *now = told ? NULL : tsh_final_path(w->dir);
+#ifdef TRINE_HOST_CTL_WATCHSTAY     /* CONTROL ONLY when defined: the directory is followed where it goes, as before */
+    free(now);
+    return tsh_pend_has(&w->pend);
+#endif
+    if (!now || strcmp(now, w->now)) {
+        tsh_pend_over(&w->pend);
+        shut(w);
+        w->away = !open_grant(w);
+    }
+    free(now);
     return tsh_pend_has(&w->pend);
 }
 

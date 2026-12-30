@@ -1,6 +1,6 @@
 # Trine specification — 1.0
 
-**Version 1.1.1, 2026-12-30. Normative.** This document says what a Trine engine does: the machine, its
+**Version 1.1.2, 2026-12-30. Normative.** This document says what a Trine engine does: the machine, its
 instructions, its memory, its traps and its step count; the image it loads; the API a host embeds it through; and
 the requests the standard host answers. Every fact here that the code also states, from each opcode's number to each trap's name and each limit,
 is checked against the code by `tests/spec_check.sh`, which runs with the test suite. 
@@ -21,7 +21,7 @@ except where §11 names them; the assembler's error messages.
 
 | name | value | changes when |
 |---|---|---|
-| `TRINE_RELEASE` | `1.1.1` | any release |
+| `TRINE_RELEASE` | `1.1.2` | any release |
 | `TRINE_API` | 1 | a call's meaning changes, or one is removed |
 | `TRINE_IMAGE_VERSION` | 4 | an image stops loading |
 | the run log's version | 2 | a log stops replaying (§11.7) |
@@ -1056,12 +1056,17 @@ an empty list, more than 64 handles, a buffer too short for the list or a timeou
 - A directory moved out of the grant is watched no longer: nothing made in it there is reported (on Linux since
   1.1.1). One renamed within the grant is reported by its new path. A directory that was deleted or
   moved away is reported even if a link that leaves the grant has taken its name.
-- The grant's own directory deleted: `READ` returns `*`. Moved away or replaced: the same on Linux and macOS. On
-  Windows the watch follows a moved one, reports what changes in it at its new place, and nothing of one put in its old
-  place. That is a known fault of 1.1.1; what is named so cannot be opened through the grant. On Linux nothing is
-  reported while its path leads to no directory, or through a link, and `*` again once a `READ` or a `WAIT` finds one
-  there. A new directory in the place of a deleted one does not wake a `WAIT` that sleeps: a program that must see it
-  waits with a timeout.
+- The grant's own directory moved away, deleted or replaced: `READ` returns `*`. On Linux (since 1.1.1) and on Windows
+  (since 1.1.2) nothing is reported while its path leads to no directory, or through a link, and `*` again once a
+  `READ` or a `WAIT` finds one there. On Linux another directory in the place of one that was deleted or moved away does
+  not wake a `WAIT` that sleeps, and on Windows not if the directory above the grant is gone too or may not be listed: a
+  program that must see it waits with a timeout.
+- That directory, or one above it, moved away and back between two `READ`s: `*`, and nothing made in it meanwhile is
+  named (since 1.1.2, on Linux and Windows). The directories above the grant are watched for this alone, and nothing
+  about them is reported. Where one cannot be watched (the program's user may not read it, or the system has no watches
+  left), Linux judges it by its change time, and whatever changes in it gives `*`. On Windows it is the one directly
+  above that counts: `READ` then returns `*` for every change and no names, and a move of the grant's directory does not
+  wake a `WAIT` that sleeps. Windows lets no directory above the grant be moved while the watch is open.
 - On Linux, a tree with more directories than the system lets one process watch is `LIMIT` at `WATCH`, and so is one
   with a directory that may not be read. For a directory that cannot be watched later (past that limit, not permitted)
   `READ` returns `*`, and changes in it are not reported until its permissions change.
@@ -1084,9 +1089,10 @@ a replay. `WAIT`'s list of handles is digested into `d` (§11.7): a replay that 
 there.
 
 **Threat model, part 3.** A watch and a listing name only what the grant already allows a guest to open; neither
-reveals a path outside it, through any link. Known exceptions, all of a watch whose directories are moved: the grant's
-own on Windows (above), and on Linux one that is away and back between two reads, with a file made in it and removed
-again meanwhile. `WAIT` adds no authority: every handle in its list was already the guest's.
+reveals a path outside it, through any link. One known exception, on Linux: a directory above the grant that cannot be
+watched, moved away and back within one tick of its change time (some milliseconds) of another change in it, or on a
+file system that does not note a rename there; a file made in the grant meanwhile and removed again may be named.
+`WAIT` adds no authority: every handle in its list was already the guest's.
 
 ---
 

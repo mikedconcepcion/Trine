@@ -37,7 +37,8 @@ case $part in exe|all)
     cat $E/kdump.tasm $E/khost.tasm $E/knofile.tasm $E/kwait.tasm > "$O/khwait.tasm"
     asm "$O/khwait.tasm" "$O/khwait.tbin"
     cat $E/kdump.tasm $E/khost.tasm $E/kpath.tasm $E/kfile.tasm $E/kfopen.tasm $E/klist.tasm $E/ktext.tasm \
-        $E/kwait.tasm $E/kwatch.tasm $E/kpend.tasm $E/kwtree.tasm > "$O/khfile.tasm"
+        $E/kwait.tasm $E/kwatch.tasm $E/kpend.tasm $E/kwtree.tasm $E/kwplace.tasm \
+        > "$O/khfile.tasm"
     asm "$O/khfile.tasm" "$O/khfile.tbin"
     tbytes "$O/kdump.tbin" k_img "K (src/exe/kdump.tasm) assembled, for an executable with no host request" \
         > "$O/kimg.tasm"

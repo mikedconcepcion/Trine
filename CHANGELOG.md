@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.2 (2026-12-30)
+
+The two known faults of 1.1.1, both in the folder watch. The engine is the same: every program gives the same bytes,
+step counts and traps, and an embedder that does not use `host/` changes nothing.
+
+- **Windows: a watch followed its granted directory out of its place.** When the directory itself was moved, a program
+  went on learning the names of files made in it there. It could not open them. When it was deleted and made anew, or
+  another was put in its place, the watch heard nothing more, without a word. Now it answers `*`, "look again
+  yourself", names nothing while the directory is away, and goes on with what is at the granted path. `trine run`, the
+  standard host and native executables. If you use `host/` on Windows, take this one.
+- **Linux: a directory away and back between two reads.** A directory above the grant, or one inside it that came back
+  below a new parent: a file made in it meanwhile and removed again was named. Now it is not. One narrow case is left,
+  where a directory above the grant may not be read by the program's user (`SPEC.md` §11.11, threat model).
+- **Changed on Windows:** where the program's user may not list the directory above the granted one, a watch answers
+  `*` for every change and gives no names, because a move away and back cannot be noticed there.
+- A look at a watch on Windows asks the system once where the directory is: about 25 microseconds.
+
 ## 1.1.1 (2026-12-30)
 
 Faults and checks only. Every program gives the same bytes, step counts and traps as on 1.1.0, and an embedder changes

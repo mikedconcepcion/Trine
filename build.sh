@@ -109,7 +109,7 @@ cc_flush() {    # compile what is out of date, then link, each all at once; fail
 case "${1:-all}" in
   all|release)
     cc_link $CFLAGS -o "$OUT/trine" $SRC $HOST src/main.c -lpthread -lm
-    for t in loader serving log image budget refs many lend lendhost place short onepass lists valias; do
+    for t in loader serving watch log image budget refs many lend lendhost place short onepass lists valias; do
         cc_link $CFLAGS -o "$OUT/test_$t" $SRC $HOST tests/test_$t.c -lpthread -lm
     done
     # the compiler with each of its allocations failing in turn; a pool one of whose threads does not start;

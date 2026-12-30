@@ -65,6 +65,13 @@
 #   "deep: 1", "named: 1/2/...12/N"   (`trine run` until *, as each level took a descriptor)
 #   STEPS=forbidden HELPER=... , as another user: g/z may never be read; no descriptors when g/n/r is made
 #   "z: *", "none: *", "enough: *" (else: *no*), "named: n/r/N"
+#   STEPS=round: the grant's parent moved away, a file made and removed in the grant there, and moved back
+#   "round: *"        "heard: N"   (else: OUT)
+#   STEPS=hidden HELPER=..., run as another user, who may not read the grant's parent: the steps of round
+#   "round: *"        "heard: N"
+#   STEPS=twice: g/T made, g/a moved into it and from there out, a file made and removed in it there, and
+#                     moved back into g/T, all between two reads
+#   "twice: T T/a a"  "heard: T/a/N"   (else: T/a/OUT with them)
 #   STEPS=limit, a queue of fewer than 100 events and 90 watches in all: 40 of 60 directories moved out, 40 others made
 #   "limit: *"        and then "named: 40", a file made in each of the 40 is named (else: 22)
 d=$1; shift; steps=${STEPS:-move}; many=0; HELPER=${HELPER:-}; io=$d.io
@@ -75,6 +82,7 @@ case $steps in
     behind) mkdir "$d/g/w" || exit 1 ;;
     many|moves) many=$MANY ;;
     limit) many=60 ;;
+    hidden) chmod 711 "$d" || exit 1 ;;
 esac
 if [ "$many" -gt 0 ]; then
     # shellcheck disable=SC2086
@@ -93,7 +101,7 @@ case $steps in
     steady) echo 'files 100 h; : > $d.io/ran' | hook; set -- "$HELPER" every "$io/hook" "$@" ;;
     drip) echo 'files 10 h; : > $d.io/ran' | hook; set -- "$HELPER" every "$io/hook" "$@" ;;
     during) echo 'mv $d $d.old; : > $d.old/g/OUT; : > $d.io/ran' | hook; set -- "$HELPER" once "$io/hook" "$@" ;;
-    closed|lost|forbidden) set -- "$HELPER" as 1000 "$@" ;;
+    closed|lost|forbidden|hidden) set -- "$HELPER" as 1000 "$@" ;;
 esac
 mkfifo "$io/in"; : > "$io/log"
 "$@" < "$io/in" > "$io/log" & p=$!
@@ -125,6 +133,17 @@ elif [ "$steps" = grant ]; then
     rm -r "$d/g"; go; echo "deleted: $r"
     mkdir "$d/g"; go; echo "anew: $r"
     : > "$d/g/M"; go; echo "fresh: $r"
+elif [ "$steps" = round ] || [ "$steps" = hidden ]; then
+    if mv "$d" "$d.old" 2> /dev/null; then
+        : > "$d.old/g/OUT"; rm "$d.old/g/OUT"; mv "$d.old" "$d"; go; echo "round: $r"
+        : > "$d/g/N"; go; echo "heard: $r"
+    else echo refused; fi
+elif [ "$steps" = twice ]; then
+    mkdir "$d/g/T"
+    if mv "$d/g/a" "$d/g/T/a" 2> /dev/null; then
+        mv "$d/g/T/a" "$d/out/a"; : > "$d/out/a/OUT"; rm "$d/out/a/OUT"; mv "$d/out/a" "$d/g/T/a"; go; echo "twice: $r"
+        : > "$d/g/T/a/N"; go; echo "heard: $r"
+    else echo refused; fi
 elif [ "$steps" = parent ]; then
     mv "$d" "$d.old"; mkdir -p "$d/g/k"; go; echo "swapped: $r"
     : > "$d.old/g/OUT"; : > "$d/g/k/IN"; go; echo "only: $r"

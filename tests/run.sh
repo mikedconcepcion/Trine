@@ -10,6 +10,7 @@
 #   tests/reach/*.tasm         assemble, compare `trine reach` to .expected
 #   tests/test_loader          the hostile-image suite
 #   tests/test_serving         listing, WAIT and WATCH, request by request
+#   tests/test_watch           a watch whose granted directory is moved, deleted or replaced
 #   tests/test_log             the run log, version 2, request by request
 #   tests/test_image           image version 4: relative targets, sections, exports
 #   tests/test_budget          budgets exact under the JIT, resumable, verbs cost work
@@ -42,6 +43,7 @@ export LC_ALL=C LANG=C
 TRINE=${TRINE:-./build/trine}
 LOADER=${LOADER:-./build/test_loader}
 SERVING=${SERVING:-./build/test_serving}
+WATCH=${WATCH:-./build/test_watch}
 RUNLOG=${RUNLOG:-./build/test_log}
 IMAGE=${IMAGE:-./build/test_image}
 BUDGET=${BUDGET:-./build/test_budget}
@@ -132,6 +134,13 @@ else
     red "  FAIL"; echo " serving suite"; sed 's/^/      /' "$TMP/serving.out"
     fail=$((fail+1))
 fi
+"$WATCH" "$TMP/watch" > "$TMP/watch.out" 2>&1; rc=$?
+case "$rc $(tail -1 "$TMP/watch.out")" in
+    "0 refused") echo "  skip watch: a watched directory cannot be moved here"; skipped=$((skipped+1)) ;;
+    0*) green "  ok  "; echo "watch, the grant moved: $(tail -1 "$TMP/watch.out")"; pass=$((pass+1))
+        grep note "$TMP/watch.out" ;;
+    *) red "  FAIL"; echo " watch, the grant moved"; sed 's/^/      /' "$TMP/watch.out"; fail=$((fail+1)) ;;
+esac
 if "$RUNLOG" > "$TMP/runlog.out" 2>&1; then
     green "  ok  "; echo "$(tail -1 "$TMP/runlog.out")"; pass=$((pass+1))
 else
@@ -267,6 +276,8 @@ if [ "$(uname -s)" = Linux ] && command -v mkfifo > /dev/null 2>&1; then
     moves "a directory moved away is watched no longer" move \
         "moved: mv|outside: *no*|within: a z|renamed: z/b/N|linked: e|behind: *no*|lost: *|after: *no*|"
     moves "nothing behind a link is watched" links "out: p p/s|past: *no*|in: r r/s t|kept: q/s/N|"
+    moves "the grant's parent away and back between two reads" round "round: *|heard: N|"
+    moves "a directory away and back into a new one" twice "twice: T T/a a|heard: T/a/N|"
 fi
 
 echo

@@ -1,0 +1,552 @@
+; src/exe/kwplace.tasm: where a watched grant is, as host/watch.c keeps it, joined after kwtree.tasm (the
+; watch's state: kwatch.tasm's header). The systems tie a watch to the directory and not to its name: moved away it
+; would go on telling what is made in it there.
+; Windows: the grant's parent is watched too, for the names of directories alone, and every drain asks where the open
+; directory is now. Linux: each directory above the grant is watched for its own move.
+
+; kgdir: r1 a path (an object), r2 its bytes -> r0 the directory opened to read its changes, or -1 (watch.c's open_dir).
+kgdir:  ld.64 r3, r63, 32
+        call ku16
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kgd_n
+        ld.64 r1, r63, 32
+        call kad
+        mov  r2, r0
+        li   r3, 1                      ; FILE_LIST_DIRECTORY
+        li   r4, 7                      ; shared to read, write and delete
+        li   r5, 0
+        li   r6, 3                      ; OPEN_EXISTING
+        ldc  r7, 0x42000000             ; FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED
+        li   r8, 0
+        li   r1, 10                     ; CALL CreateFileW
+        host 7
+        ret
+kgd_n:  li   r0, -1
+        ret
+
+; kgabove: r1 the grant's path, r2 its bytes up to its parent, with the '\'; 0 for what has none: a drive's top, or a
+; share's (watch.c's parent). Uses r16-r17, r20-r22.
+kgabove:
+        ld.64 r1, r32, 56
+        rlen r2, r1
+        li   r20, 0                     ; how many '\'
+        li   r21, 0
+        li   r22, 0                     ; and where the last one ends
+kgb_l:  ldx.8 r16, r1, r21
+        addi r21, r21, 1
+        li   r17, 92
+        ne   r17, r16, r17
+        jnz  r17, kgb_n
+        addi r20, r20, 1
+        mov  r22, r21
+kgb_n:  ne   r17, r21, r2
+        jnz  r17, kgb_l
+        eq   r17, r22, r2
+        jnz  r17, kgb_0
+        ld.8 r16, r1, 5                 ; \\?\C:\... or \\?\UNC\server\share
+        li   r17, 78
+        ne   r17, r16, r17
+        jnz  r17, kgb_y
+        li   r17, 5
+        eq   r17, r20, r17
+        jnz  r17, kgb_0
+kgb_y:  mov  r2, r22
+        ret
+kgb_0:  li   r2, 0
+        ret
+
+; kgparent: the watch r32's parent opened and armed (watch.c's open_up); +200 says if there is one that is not. Uses
+; r0-r9, r16-r28.
+kgparent:
+        call kgabove
+        li   r16, 0
+        ne   r16, r2, r16
+        st.64 r32, r16, 200
+        jz   r2, kgp_r
+        call kgdir
+        st.64 r32, r0, 64
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kgp_r
+        call kgarm
+        li   r16, 1
+        sub  r16, r16, r17
+        st.64 r32, r16, 200
+kgp_r:  ret
+
+; kgis: r15 an open directory -> r0 1 if it is the grant's own, not behind a link (its path then at k_fs +48), else 0.
+; Uses r1-r5, r16-r31.
+kgis:   call kfinal
+        ld.64 r3, r32, 56
+        rlen r16, r3
+        eq   r17, r0, r16
+        mov  r2, r0
+        li   r0, 0
+        jz   r17, kgp_r
+        ld.64 r1, r63, 48
+        li   r4, 1
+        li   r5, 1
+        jmp  kbelow
+
+; kgown: the watch r32's grant opened by its path, and its parent, both armed -> r0 1, or 0 and nothing is open
+; (watch.c's open_own, where the order is explained). Uses r0-r9, r15-r31.
+kgown:  ld.64 r1, r32, 56
+        rlen r2, r1
+        call kgdir
+        st.64 r32, r0, 0
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kgo_0
+        call kgparent
+        ld.64 r15, r32, 0
+        call kgis
+        jz   r0, kgo_x
+        ld.64 r1, r32, 56               ; its final path kept: the grant's, but for the case of its letters
+        rlen r1, r1
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kgo_x
+        st.64 r32, r0, 168
+        ld.64 r20, r63, 48
+        rlen r21, r0
+        li   r22, 0
+kgo_c:  lt   r17, r22, r21
+        jz   r17, kgo_a
+        ldx.8 r16, r20, r22
+        stx.8 r0, r16, r22
+        addi r22, r22, 1
+        jmp  kgo_c
+kgo_a:  call kwarm
+        jz   r17, kgo_x
+        li   r0, 1
+        ret
+kgo_x:  call kgshut
+kgo_0:  li   r0, 0
+kgo_r:  ret
+
+; kgopen: the same; or r0 0, and the parent alone is open and armed, if it is there (watch.c's open_grant): what comes
+; into it wakes a WAIT. Uses r0-r9, r13-r31.
+kgopen: li   r14, 8
+kgo_t:  call kgown
+        jnz  r0, kgo_r
+        call kgparent
+        ld.64 r16, r32, 72
+        jz   r16, kgo_0
+        ld.64 r1, r32, 56               ; it may have come before the parent was armed
+        rlen r2, r1
+        call kgdir
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kgo_0
+        mov  r15, r0
+        call kgis
+        mov  r13, r0
+        mov  r2, r15
+        call kgclose
+        jz   r13, kgo_0
+        call kgshut
+        addi r14, r14, -1
+        jnz  r14, kgo_t
+        call kpover                     ; it comes and goes: the program asks again
+        jmp  kgo_0
+
+; kgarm: the parent's read armed (watch.c's arm_up) -> r17 1 if it is. Uses r0-r9, r16.
+kgarm:  ld.64 r2, r32, 8
+        li   r1, 27                     ; CALL ResetEvent
+        host 7
+        li   r16, 0
+        st.64 r32, r16, 128
+        st.64 r32, r16, 136
+        st.64 r32, r16, 144
+        ld.64 r16, r32, 8
+        st.64 r32, r16, 152             ; the OVERLAPPED's event: the same for both reads
+        ld.64 r1, r32, 176
+        call kad
+        mov  r3, r0
+        mov  r1, r32
+        call kad
+        addi r8, r0, 128
+        ld.64 r2, r32, 64
+        li   r4, 16384
+        li   r5, 0                      ; the parent alone, not its tree
+        li   r6, 2                      ; FILE_NOTIFY_CHANGE_DIR_NAME
+        li   r7, 0
+        li   r9, 0
+        li   r1, 28                     ; CALL ReadDirectoryChangesW
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        li   r16, 0
+        ne   r17, r17, r16
+        st.64 r32, r17, 72
+        ret
+
+; kgstop: the read whose OVERLAPPED is at r1 in the state, on the handle r2, cancelled and waited for: its buffer must
+; not be written after it is freed or used again. The event may be the other read's, so its status is looked at.
+; Uses r0-r3, r16-r17, r20.
+kgstop: mov  r20, r1
+        mov  r1, r32
+        call kad
+        add  r3, r0, r20
+        li   r1, 30                     ; CALL CancelIoEx
+        host 7
+kgs_l:  ldx.64 r16, r32, r20
+        ldc  r17, 0xFFFFFFFF
+        and  r16, r16, r17
+        li   r17, 259                   ; STATUS_PENDING
+        ne   r17, r16, r17
+        jnz  r17, kgs_r
+        ld.64 r2, r32, 8
+        ldc  r3, 0xFFFFFFFF             ; INFINITE
+        li   r1, 23                     ; CALL WaitForSingleObject
+        host 7
+        ld.64 r2, r32, 8
+        li   r1, 27                     ; CALL ResetEvent
+        host 7
+        jmp  kgs_l
+kgs_r:  ret
+
+; kgshut: the watch r32's directories closed, and its event cleared (watch.c's shut). Uses r0-r3, r16-r17, r20, r31.
+kgshut: ld.64 r16, r32, 16
+        jz   r16, kgh_u
+        li   r1, 88
+        ld.64 r2, r32, 0
+        call kgstop
+kgh_u:  ld.64 r16, r32, 72
+        jz   r16, kgh_c
+        li   r1, 128
+        ld.64 r2, r32, 64
+        call kgstop
+kgh_c:  ld.64 r2, r32, 0
+        call kgclose
+        ld.64 r2, r32, 64
+        call kgclose
+        li   r16, -1
+        st.64 r32, r16, 0
+        st.64 r32, r16, 64
+        li   r16, 0
+        st.64 r32, r16, 16
+        st.64 r32, r16, 72
+        ld.64 r1, r32, 168
+        jz   r1, kgh_e
+        st.64 r32, r16, 168
+        call klfr
+kgh_e:  ld.64 r2, r32, 8
+        jz   r2, kgh_r
+        li   r1, 27                     ; CALL ResetEvent
+        host 7
+kgh_r:  ret
+kgclose:
+        li   r16, -1
+        eq   r17, r2, r16
+        jnz  r17, kgh_r
+        li   r1, 14                     ; CALL CloseHandle
+        host 7
+        ret
+
+; kgdone: the read whose OVERLAPPED is at r1 in the state, on the handle r2 -> r0 1 if it has finished (r34 its bytes),
+; 0 while it waits, -1 if it failed (watch.c's done). Uses r1-r5, r16-r17, r20.
+kgdone: mov  r20, r1
+        li   r16, 0
+        st.64 r60, r16, 0
+        mov  r1, r32
+        call kad
+        add  r3, r0, r20
+        mov  r4, r62
+        li   r5, 0
+        li   r1, 29                     ; CALL GetOverlappedResult
+        host 7
+        ldc  r16, 0xFFFFFFFF
+        and  r17, r0, r16
+        jz   r17, kgn_e
+        ld.32 r34, r60, 0
+        and  r34, r34, r16
+        li   r0, 1
+        ret
+kgn_e:  and  r1, r1, r16                ; GetLastError()
+        li   r16, 996                   ; ERROR_IO_INCOMPLETE
+        ne   r17, r1, r16
+        li   r0, 0
+        sub  r0, r0, r17
+        ret
+
+; kgup: what the parent's watch says -> r0 0 nothing, 1 something that is not the grant's own directory (and armed
+; again), -1 that it moved, or it is not known (watch.c's up_tells and own_name). Uses r0-r9, r16-r31, r33-r37.
+kgup:   li   r0, 0
+        ld.64 r16, r32, 72
+        jz   r16, kgu_r
+        li   r1, 128
+        ld.64 r2, r32, 64
+        call kgdone
+        jz   r0, kgu_r
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kgu_r
+        jz   r34, kgu_y                 ; more than its buffer holds
+        ld.64 r20, r32, 56              ; the grant's own name, in UTF-16 at k_fs +32: r37 units
+        rlen r2, r20
+        mov  r21, r2
+kgu_b:  addi r21, r21, -1
+        ldx.8 r16, r20, r21
+        li   r17, 92
+        ne   r17, r16, r17
+        jnz  r17, kgu_b
+        ld.64 r1, r63, 56
+        li   r22, 0
+kgu_c:  addi r21, r21, 1
+        eq   r17, r21, r2
+        jnz  r17, kgu_w
+        ldx.8 r16, r20, r21
+        stx.8 r1, r16, r22
+        addi r22, r22, 1
+        jmp  kgu_c
+kgu_w:  mov  r2, r22
+        ld.64 r3, r63, 32
+        call ku16
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kgu_y
+        mov  r37, r0
+        ld.64 r20, r63, 32
+        ld.64 r33, r32, 176             ; each FILE_NOTIFY_INFORMATION in turn
+        li   r35, 0
+kgu_e:  addi r16, r35, 8
+        ldx.32 r36, r33, r16
+        ldc  r16, 0xFFFFFFFF
+        and  r36, r36, r16
+        addi r21, r35, 12               ; its name
+        li   r16, 24                    ; at most twelve units with a '~': a short name, taken for the grant's
+        lt   r17, r16, r36
+        jnz  r17, kgu_l
+        li   r22, 0
+kgu_s:  lt   r17, r22, r36
+        jz   r17, kgu_l
+        add  r16, r21, r22
+        ldx.16 r16, r33, r16
+        addi r22, r22, 2
+        li   r17, 126
+        ne   r17, r16, r17
+        jnz  r17, kgu_s
+        jmp  kgu_y
+kgu_l:  add  r16, r37, r37
+        ne   r17, r16, r36
+        jnz  r17, kgu_n
+        li   r22, 0
+kgu_m:  lt   r17, r22, r36              ; the same but for the case of ASCII letters; a unit past ASCII passes for any
+        jz   r17, kgu_y
+        add  r16, r21, r22
+        ldx.16 r23, r33, r16
+        ldx.16 r24, r20, r22
+        addi r22, r22, 2
+        li   r16, 65535
+        and  r23, r23, r16
+        and  r24, r24, r16
+        li   r16, 127
+        lt   r17, r16, r23
+        jnz  r17, kgu_m
+        lt   r17, r16, r24
+        jnz  r17, kgu_m
+        mov  r1, r23
+        call kglow
+        mov  r23, r1
+        mov  r1, r24
+        call kglow
+        eq   r17, r1, r23
+        jnz  r17, kgu_m
+kgu_n:  ldx.32 r16, r33, r35            ; the next entry
+        ldc  r17, 0xFFFFFFFF
+        and  r16, r16, r17
+        jz   r16, kgu_a
+        add  r35, r35, r16
+        jmp  kgu_e
+kgu_a:  call kgarm
+        jz   r17, kgu_y
+        li   r0, 1
+kgu_r:  ret
+kgu_y:  li   r0, -1
+        ret
+kglow:  li   r16, 65                    ; r1 a unit: an ASCII capital made small
+        lt   r17, r1, r16
+        jnz  r17, kgl_r
+        li   r16, 90
+        lt   r17, r16, r1
+        jnz  r17, kgl_r
+        addi r1, r1, 32
+kgl_r:  ret
+
+; kgsame: r17 1 if the open directory of the watch r32 is where it was opened, byte for byte. Uses r0-r5, r15-r31.
+kgsame: ld.64 r15, r32, 0
+        call kfinal
+        ld.64 r20, r32, 168
+        ld.64 r21, r63, 48
+        rlen r22, r20
+        eq   r17, r0, r22
+        jz   r17, kgl_r
+        li   r23, 0
+kga_l:  eq   r17, r23, r22
+        jnz  r17, kgl_r
+        ldx.8 r16, r20, r23
+        ldx.8 r24, r21, r23
+        addi r23, r23, 1
+        eq   r17, r16, r24
+        jnz  r17, kga_l
+        ret
+
+; kgmove: the watch r32's directory moved, or that is not known: no name collected so far is given ('*'), and the
+; grant's path is opened anew, or it is away until a later drain finds it there.
+kgmove: call kpover                     ; ctl:KGSTAY
+        call kgshut
+        call kgopen
+        li   r16, 1
+        sub  r16, r16, r0
+        st.64 r32, r16, 160
+        ret
+
+; kwabove: Linux, each directory above the grant watched for its own move and nothing else (watch.c's watch_up): the
+; numbers in an object at +184, 8 bytes each, -1 for one that could not be; those of before that are not among them and
+; are no directory's of the tree are taken away. Uses r0-r4, r9-r12, r16-r17, r20-r23 and klfr's; k_fs +24.
+kwabove:
+        ld.64 r20, r32, 56
+        rlen r21, r20
+        li   r22, 1
+        li   r12, 8
+kwb_n:  lt   r17, r22, r21
+        jz   r17, kwb_a
+        ldx.8 r16, r20, r22
+        addi r22, r22, 1
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwb_n
+        addi r12, r12, 8
+        jmp  kwb_n
+kwb_a:  mov  r1, r12
+        call klal
+        li   r16, -1
+        eq   r17, r0, r16
+        jnz  r17, kwb_r                 ; no room: those there are stay
+        mov  r10, r0
+        li   r22, 0
+kwb_i:  stx.64 r10, r16, r22
+        addi r22, r22, 8
+        ne   r17, r22, r12
+        jnz  r17, kwb_i
+        ld.64 r23, r63, 24
+        li   r11, 0
+        li   r9, 0
+kwb_c:  lt   r17, r9, r21
+        jz   r17, kwb_o
+        jz   r9, kwb_s
+        ldx.8 r16, r20, r9
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwb_s
+        li   r16, 0
+        stx.8 r23, r16, r9
+        mov  r1, r23
+        call kad
+        mov  r3, r0
+        ld.64 r2, r32, 0
+        ldc  r4, 0x3000800              ; ctl:KWABOVE  IN_MOVE_SELF | IN_ONLYDIR | IN_DONT_FOLLOW
+        li   r1, 254                    ; SYS inotify_add_watch
+        host 7
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, kwb_u
+        stx.64 r10, r0, r11
+kwb_u:  addi r11, r11, 8
+kwb_s:  ldx.8 r16, r20, r9
+        stx.8 r23, r16, r9
+        addi r9, r9, 1
+        jmp  kwb_c
+kwb_o:  ld.64 r11, r32, 184
+        st.64 r32, r10, 184
+        jz   r11, kwb_r
+        li   r12, 0
+kwb_d:  rlen r16, r11
+        eq   r17, r12, r16
+        jnz  r17, kwb_f
+        ldx.64 r1, r11, r12
+        addi r12, r12, 8
+        li   r16, 0
+        lt   r17, r1, r16
+        jnz  r17, kwb_d
+        call kwisup
+        jnz  r17, kwb_d
+        mov  r9, r1
+        call kwdir
+        li   r16, -1
+        ne   r17, r0, r16
+        jnz  r17, kwb_d
+        ld.64 r2, r32, 0
+        mov  r3, r9
+        li   r1, 255                    ; SYS inotify_rm_watch
+        host 7
+        jmp  kwb_d
+kwb_f:  mov  r1, r11
+        jmp  klfr
+kwb_r:  ret
+
+; kwisup: r1 a watch's number -> r17 1 if it is a directory's above the grant. Keeps r1. Uses r16, r20-r22.
+kwisup: ld.64 r20, r32, 184
+        mov  r17, r20
+        jz   r17, kwb_r
+        rlen r21, r20
+        li   r22, 0
+kwu_l:  lt   r17, r22, r21
+        jz   r17, kwb_r
+        ldx.64 r16, r20, r22
+        addi r22, r22, 8
+        ne   r17, r16, r1
+        jnz  r17, kwu_l
+        li   r17, 1
+        ret
+
+; kwunw: when the directories above the grant that are not watched last changed (watch.c's above) -> r0 one number for
+; all of them, 0 if all are watched. Keeps r24, r25, r33-r39. Uses r1-r5, r9-r12, r16-r17, r20-r23; k_fs +24 and +72.
+kwunw:  li   r10, 0
+        ld.64 r11, r32, 184
+        jz   r11, kwn_r
+        ld.64 r20, r32, 56
+        rlen r21, r20
+        ld.64 r23, r63, 24
+        li   r12, 0
+        li   r9, 0
+kwn_c:  lt   r17, r9, r21
+        jz   r17, kwn_r
+        jz   r9, kwn_s
+        ldx.8 r16, r20, r9
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwn_s
+        ldx.64 r22, r11, r12
+        addi r12, r12, 8
+        li   r16, 0
+        lt   r17, r22, r16
+        jz   r17, kwn_s
+        stx.8 r23, r16, r9
+        mov  r1, r23
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        jnz  r0, kwn_s
+        ld.64 r22, r63, 72
+        ld.64 r16, r22, 104             ; st_ctim
+        add  r10, r10, r16
+        ldc  r16, 1000003
+        mul  r10, r10, r16
+        ld.64 r16, r22, 112
+        add  r10, r10, r16
+kwn_s:  ldx.8 r16, r20, r9
+        stx.8 r23, r16, r9
+        addi r9, r9, 1
+        jmp  kwn_c
+kwn_r:  mov  r0, r10
+        ret

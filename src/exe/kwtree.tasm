@@ -471,13 +471,20 @@ kwlook: mov  r38, r1
         jnz  r17, kwq_w
         ld.64 r16, r32, 136
         ne   r17, r16, r25
-        jz   r17, kwq_r
+        jnz  r17, kwq_w
+        call kwunw
+        ld.64 r16, r32, 192
+        eq   r17, r0, r16
+        jnz  r17, kwq_r
 kwq_w:  st.64 r32, r24, 128
         st.64 r32, r25, 136
         li   r16, 0
         st.64 r32, r16, 112
         st.64 r32, r16, 88
         call kpover
+        call kwabove                    ; before the walk, so a move from now on is told
+        call kwunw
+        st.64 r32, r0, 192
         li   r1, 0
         jmp  kwsync
 kwq_a:  ld.64 r16, r32, 112
