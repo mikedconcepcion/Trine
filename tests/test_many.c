@@ -158,14 +158,19 @@ static void case_of(int threads, uint32_t n, int jit, int nest)
         y.pool = p; y.threads = x.threads;
         y.out = calloc(n, sizeof *y.out); y.runs = calloc(n, sizeof *y.runs);
         TrineMany j2 = { open_w, run_w, close_w, &y };
-        trine_run_many(p, n, &j2);
         /* what trine_run_many promises. Pool thread w is always worker w, and the calling thread is worker 0; `both`
-         * keeps it from passing having compared nothing. */
-        int stable = 1, both = 0;
+         * keeps it from passing having compared nothing. With fewer cores than threads the two calls may have no worker
+         * in common, which breaks no promise: then the second is made again. */
+        int stable = 1, both = 0, zero_ok = 1;
         pthread_t self = pthread_self();
-        for (uint32_t w = 0; w < x.threads && w < MAXW; w++)
-            if (x.seen[w] && y.seen[w]) { both++; if (!pthread_equal(x.who[w], y.who[w])) stable = 0; }
-        int zero_ok = (!x.seen[0] || pthread_equal(x.who[0], self)) && (!y.seen[0] || pthread_equal(y.who[0], self));
+        for (int again = 0; again < 100 && !both; again++) {
+            memset(y.seen, 0, sizeof y.seen);
+            trine_run_many(p, n, &j2);
+            for (uint32_t w = 0; w < x.threads && w < MAXW; w++)
+                if (x.seen[w] && y.seen[w]) { both++; if (!pthread_equal(x.who[w], y.who[w])) stable = 0; }
+            zero_ok = zero_ok && (!x.seen[0] || pthread_equal(x.who[0], self)) &&
+                      (!y.seen[0] || pthread_equal(y.who[0], self));
+        }
 #ifdef TEST_MANY_CTL_SEEN0   /* CONTROL ONLY when defined: the old check, which asked worker 0 to run an item */
         zero_ok = zero_ok && y.seen[0];
 #endif
