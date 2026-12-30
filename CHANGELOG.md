@@ -8,9 +8,13 @@ nothing.
 - **Linux: a watch named files outside its grant.** A program with a watch went on learning the names of files made in a
   directory after it was moved out of the grant, behind a link that took a directory's place, and in the grant's own
   directory once it, or a directory above it, was moved. It could not open them. `trine run`, the standard host and
-  native executables all did it, and no longer do. If you use `host/` on Linux, take this one. One case is left: a
-  directory above the grant moved away and back between two reads, and a file made in the grant and removed again
-  meanwhile; the system tells nobody.
+  native executables all did it, and no longer do. If you use `host/` on Linux, take this one. Two rare cases are left,
+  because the system tells nobody: a directory above the grant moved away and back between two reads, and one inside it
+  moved, then moved out and back between two reads. A file made there and removed again meanwhile is named.
+- **Not fixed yet, on Windows: a watch follows the granted directory itself when that is moved.** The program goes on
+  learning the names of files made in it, and hears nothing of a directory put in its place. It cannot open them. A
+  directory moved out from inside the grant is not affected. Until it is fixed, do not move a granted directory while a
+  program watches it.
 - **Linux: a watch went deaf without a word** when the grant's directory was deleted and made anew, or replaced, or
   could not be read for a moment. Now it answers `*`, "look again yourself", and goes on. A `READ` of a watch returns
   however busily another program writes.

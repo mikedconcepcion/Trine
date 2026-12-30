@@ -1056,7 +1056,9 @@ an empty list, more than 64 handles, a buffer too short for the list or a timeou
 - A directory moved out of the grant is watched no longer: nothing made in it there is reported (on Linux since
   1.1.1). One renamed within the grant is reported by its new path. A directory that was deleted or
   moved away is reported even if a link that leaves the grant has taken its name.
-- The grant's own directory moved away, deleted or replaced: `READ` returns `*`. On Linux nothing is
+- The grant's own directory deleted: `READ` returns `*`. Moved away or replaced: the same on Linux and macOS. On
+  Windows the watch follows a moved one, reports what changes in it at its new place, and nothing of one put in its old
+  place. That is a known fault of 1.1.1; what is named so cannot be opened through the grant. On Linux nothing is
   reported while its path leads to no directory, or through a link, and `*` again once a `READ` or a `WAIT` finds one
   there. A new directory in the place of a deleted one does not wake a `WAIT` that sleeps: a program that must see it
   waits with a timeout.
@@ -1082,8 +1084,9 @@ a replay. `WAIT`'s list of handles is digested into `d` (§11.7): a replay that 
 there.
 
 **Threat model, part 3.** A watch and a listing name only what the grant already allows a guest to open; neither
-reveals a path outside it, through any link. `WAIT` adds no authority: every handle in its list was already the
-guest's.
+reveals a path outside it, through any link. Known exceptions, all of a watch whose directories are moved: the grant's
+own on Windows (above), and on Linux one that is away and back between two reads, with a file made in it and removed
+again meanwhile. `WAIT` adds no authority: every handle in its list was already the guest's.
 
 ---
 

@@ -198,6 +198,8 @@ GitHub runs these tests on three systems after every change. Others may work, bu
 - **Old references are caught up to a point.** One kept while its block is freed 65,535 times, or its memory reset
   65,535 times, can match again (§3.1).
 - **One object holds at most 65,534 bytes.** Larger data is made of several.
+- **On Windows, do not move a folder while a program is watching it.** If the granted folder itself is moved, the
+  program goes on seeing the names of new files in it. It cannot open them. This is a known fault, not fixed yet.
 - **Native executables** that Trine builds need a processor with AVX2 and FMA if the program uses the block
   instructions. On one without them they say so and stop.
 
