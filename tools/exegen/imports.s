@@ -24,3 +24,4 @@ ilt:    IMPORTS rva
 dll:    .ascii "KERNEL32.dll"
         .byte 0
         .balign 8
+        .fill   (16 - (. - base) % 16) % 16, 1, 0x90    # to 16, as MinGW's assembler fills a section and others do not

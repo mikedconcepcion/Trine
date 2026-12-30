@@ -256,7 +256,7 @@ static int ra_plan(const TrineImage *img, uint32_t lo, uint32_t hi, const uint32
                 uint32_t d = t_target(img->code[j], j);   /* label without the door's load, so not past the head */
                 if (d > t && d <= end) { ok = 0; break; }
             }
-            clob |= cl; (void)clob;     /* read by nothing here; clang refuses a variable set and not used (O7) */
+            clob |= cl; (void)clob;     /* read by nothing here; clang refuses a variable set and not used */
             for (unsigned x = 0; x < 16; x++) ov[x] += cl >> x & 1u;
             for (int k = 0; k < nrd; k++) { cnt[rd[k]]++; ben[rd[k]]++; used |= (uint64_t)1 << rd[k]; }
             if (wr >= 0) { cnt[wr]++; ben[wr] += 2; used |= (uint64_t)1 << wr; wrote |= (uint64_t)1 << wr; }

@@ -61,6 +61,9 @@ int trine_test_alloc_no(void);
 #define emit_prologue       trine_jx_emit_prologue
 #define prologue_len        trine_jx_prologue_len
 #define budget_check        trine_jx_budget_check
+#define bfix_put            trine_jx_bfix_put
+#define cfix_put            trine_jx_cfix_put
+#define cold_put            trine_jx_cold_put
 #define budget_exits        trine_jx_budget_exits
 #define check_or_trap       trine_jx_check_or_trap
 #define trap_block          trine_jx_trap_block
@@ -130,6 +133,7 @@ typedef struct { size_t *at; uint32_t *pc; int n, cap; uint32_t lo, hi; const ui
 typedef struct { uint8_t *b; size_t n, cap; TrapCold *tc; int ntc, tccap; const RegMap *ra;
                  TwinFix *tw; int nohoist;
                  size_t efcap; int over;            /* the exits' list's size; 1 once it was full */
+                 int jcap;                          /* the most jumps inside the region (jfix_room) */
                  size_t *place; } Emit;
 /* a PAGED region, one of JIT_PAGED_WORDS instructions or more, starts at a multiple of 4,096 bytes in the
  * code, and so does each part it emits after its body: the budget exits, the checks' blocks, the rets' rare
@@ -455,6 +459,8 @@ _Static_assert(offsetof(TrineSave, range) == 131080, "save layout");   /* last, 
 #define SAVE_VAL   8
 #define SAVE_RANGE 131080
 
+/* a jump to a place in the region, filled in once every place is known (bfix_put, jit_exit.c) */
+typedef struct { size_t at; uint32_t target; int back; } Fix;
 /* a budget check's out-of-line exit (budget_check, jit_exit.c) */
 typedef struct { size_t at; uint32_t pc; const RegMap *ra; } Cold;
 /* a ret's two rare halves, emitted after the region's exits: its halt (the jz's rel32), its restore
@@ -662,6 +668,9 @@ void emit_chain(Emit *e, size_t *efix, int *nefix);
 void branch_out(Emit *e, uint32_t pc, size_t *efix, int *nefix, size_t *cfix, int *ncfix);
 void emit_prologue(Emit *e);
 size_t prologue_len(void);
+void bfix_put(Emit *e, Fix *bfix, int *nbfix, uint32_t target, int back);
+void cfix_put(Emit *e, size_t *cfix, int *ncfix);
+void cold_put(Emit *e, Cold *cold, int *ncold, uint32_t pc);
 void budget_check(Emit *e, uint32_t len, uint32_t pc, Cold *cold, int *ncold);
 void budget_exits(Emit *e, const Cold *cold, int ncold, size_t *efix, int *nefix);
 void check_or_trap(Emit *e, unsigned cc_over, uint32_t code,

@@ -23,7 +23,8 @@
 ;   RVA  +48 its size  +56 the image's size  +64 .rdata's bytes in the file  +72 .text's  +80 .text's place in the
 ;   file  +88 .data's place  +96 .data's bytes in the file  +104 the file's size  +112 the record being compiled
 ;   +120 to +152 the options (bopt.tasm)  +160 1 if P makes a host request  +176 .rdata's place in the file less
-;   its RVA  +240 1 if P asks the standard host to WAIT or WATCH
+;   its RVA  +240 1 if P asks the standard host to WAIT or WATCH  +248 1 if an instruction of P
+;   is compiled with AVX2 or FMA
 ; Registers: r15 b_g, r33 b_p, r34 b_k; the loader's own while it runs (r40-r63); in pe.tasm r41 the file (a
 ; chunk directory) and r42 the place being written.
 .mem 1073741824
@@ -118,7 +119,28 @@ bs_lp:  ld.64 r9, r33, 0
         mov  r3, r10
         call fmt
         jmp  b_fail
-bs_h:   li   r16, 7                     ; host K, K in bits 14-31
+bs_h:   li   r16, 112                   ; the span instructions (0x70 to 0x83) use AVX2 or FMA, but for
+        lt   r17, r10, r16              ; four: vdot.f32, vdot2.f32, vgroup.f64 and ahead. K has none of them
+        jnz  r17, bs_k
+        li   r16, 131
+        le   r17, r10, r16
+        jz   r17, bs_n
+        li   r16, 117
+        eq   r17, r10, r16
+        jnz  r17, bs_n
+        li   r16, 119
+        eq   r17, r10, r16
+        jnz  r17, bs_n
+        li   r16, 125
+        eq   r17, r10, r16
+        jnz  r17, bs_n
+        li   r16, 126
+        eq   r17, r10, r16
+        jnz  r17, bs_n
+        li   r16, 1
+        st.64 r15, r16, 248
+        jmp  bs_n
+bs_k:   li   r16, 7                     ; host K, K in bits 14-31
         ne   r17, r10, r16
         jnz  r17, bs_n
         li   r16, 1

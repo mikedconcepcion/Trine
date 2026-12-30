@@ -15,10 +15,42 @@
         .set KREGS, 33672
         .set S, 309248          # +0 the spaces' addresses (K, P, .data)  +24 P's stop  +32 K's next word
                                 # +40 the stack at the entry: argc, then argv
+        .set CPU1, 0x18801000   # cpuid leaf 1, ecx: bits 12 (FMA), 23 (POPCNT), 27 (OSXSAVE), 28 (AVX)
 
 start:  mov     r14, rsp
         and     rsp, -16
-        mov     r13, [rip + t_data]
+        cmp     qword ptr [rip + t_need], 0     # what the program's compiled code uses must be here
+        je      2f
+        xor     eax, eax                        # first: the processor describes itself up to leaf 7
+        cpuid
+        cmp     eax, 7
+        jb      1f
+        push    1                               # (push and pop: two bytes less than mov each time)
+        pop     rax
+        cpuid
+        not     ecx
+        test    ecx, CPU1                       # FMA, POPCNT, AVX, and OSXSAVE: xgetbv may be asked
+        jnz     1f
+        xor     ecx, ecx
+        xgetbv
+        not     eax
+        test    al, 6                           # the system keeps the vector registers (XMM and YMM)
+        jnz     1f
+        push    7
+        pop     rax
+        xor     ecx, ecx
+        cpuid
+        test    bl, 0x20                        # AVX2
+        jnz     2f
+1:      mov     edi, 2                          # standard error; exit 1, as trine run when it runs nothing
+        lea     rsi, [rip + cpumsg]
+        mov     edx, 56                         # cpumsg's length
+        mov     eax, 1
+        syscall
+        mov     edi, 1
+        mov     eax, 231
+        syscall
+2:      mov     r13, [rip + t_data]
         mov     [r13 + S + 40], r14
         xor     edi, edi                        # P's memory: mmap(0, n_mem, read | write, private | anonymous)
         mov     rsi, [rip + t_pnmem]
@@ -183,6 +215,10 @@ s_resume:
         inc     eax
         jmp     pgo
 
+cpumsg: .ascii  "trine: this program needs a processor with AVX2 and FMA\n"
+        .if . - cpumsg - 56
+        .error "cpumsg is not 56 bytes"
+        .endif
         .balign 8
 t_data:   .quad 0       # the same table as stub.s's
 t_pnmem:  .quad 0
@@ -199,3 +235,5 @@ t_pcode:  .quad 0
 t_kent:   .quad 0
 t_kcode:  .quad 0
 t_kst:    .quad 0
+t_need:   .quad 0       # 1 if P uses an instruction compiled with AVX2 or FMA
+          .org start + 1024     # the room pe.tasm and elf.tasm keep for all this: more does not assemble

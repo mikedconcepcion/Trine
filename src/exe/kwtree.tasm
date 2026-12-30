@@ -1,12 +1,13 @@
 ; src/exe/kwtree.tasm: Linux's watches down a tree, host/watch.c's add_tree, joined after
 ; kpend.tasm (the watch's state: kwatch.tasm's header). A directory is watched (inotify_add_watch, links not
-; followed, directories only), its entry kept among the directories watched (+0 the watch's number, +17 its path
-; below the grant), then read (getdents64 into k_fs +80), and each entry that lstat says is a directory goes on a
-; list to be watched in turn: a list where watch.c recurses, for K's call stack. The order differs from watch.c's;
+; followed, directories only), its entry kept among the directories watched (+0 the watch's number, +8 the walk's, +17
+; its path below the grant), then read (getdents64 into k_fs +80), and each entry that lstat says is a directory goes
+; on a list to be watched in turn: a list where watch.c recurses, for K's call stack. The order differs from watch.c's;
 ; the directories watched and the answer do not.
 
 ; kwadd: the directory at the path k_fs +56 (r1 bytes; 0, the grant itself) and each below it watched -> r0 0, or
-; -1 if one could not be (the system's limit on watches, a path too long, or past the budget). Uses r0-r15,
+; -1 if one could not be (the system's limit on watches, a path too long, or past the budget; one below the grant
+; that is gone by now is no failure). Uses r0-r15,
 ; r16-r29: r9 the answer, r10 the list's count, r11 the directory being watched, r12 its full path's length (k_fs
 ; +24), r13 its descriptor, r14 the bytes getdents64 gave, r15 a record's place.
 kwadd:  mov  r12, r1
@@ -50,7 +51,8 @@ kwa_l:  jz   r10, kwa_d
         addi r24, r24, 1
 kwa_t:  li   r16, 4095                  ; longer: the system refuses it (ENAMETOOLONG)
         lt   r17, r16, r24
-        jnz  r17, kwa_b
+        li   r0, -36
+        jnz  r17, kwa_q
         ld.64 r22, r63, 24
         li   r12, 0
 kwa_r:  lt   r17, r12, r21
@@ -83,8 +85,10 @@ kwa_z:  li   r16, 0
         host 7
         li   r16, 0
         lt   r17, r0, r16
-        jnz  r17, kwa_b
+        jnz  r17, kwa_v
         st.64 r11, r0, 0
+        ld.64 r16, r32, 72              ; the walk that met it
+        st.64 r11, r16, 8
         mov  r1, r0
         call kwdir
         li   r16, -1
@@ -102,7 +106,7 @@ kwa_w:  ld.64 r1, r32, 8
         ld.64 r2, r32, 16
         mov  r3, r11
         call kixpush
-        jnz  r0, kwa_b
+        jnz  r0, kwa_k
         ld.64 r2, r32, 16
         addi r2, r2, 1
         st.64 r32, r2, 16
@@ -116,7 +120,7 @@ kwa_o:  ld.64 r1, r63, 24               ; what is in it
         host 7
         li   r16, 0
         lt   r17, r0, r16
-        jnz  r17, kwa_l                 ; not opened: nothing below it is watched (opendir's NULL)
+        jnz  r17, kwa_h
         mov  r13, r0
 kwa_g:  ld.64 r1, r63, 80
         call kad
@@ -145,8 +149,21 @@ kwa_e:  mov  r2, r13
         li   r1, 3                      ; SYS close
         host 7
         jmp  kwa_l
-kwa_b:  li   r9, -1                     ; not watched: its entry freed
-        mov  r1, r11
+kwa_h:  call kwgone                     ; not opened (opendir's NULL): what is in it is not known, unless it is gone
+        jnz  r17, kwa_l
+        li   r9, -1
+        call kwlack
+        jmp  kwa_l
+kwa_k:  li   r0, -12
+        jmp  kwa_q
+kwa_v:  rlen r16, r11                   ; below the grant, and gone or no directory any more: no failure
+        addi r16, r16, -17
+        jz   r16, kwa_q
+        call kwgone
+        jnz  r17, kwa_u
+kwa_q:  call kwlack
+        li   r9, -1                     ; not watched: its entry freed
+kwa_u:  mov  r1, r11
         call klfr
         jmp  kwa_l
 kwa_d:  ld.64 r1, r32, 64
@@ -159,8 +176,33 @@ kwa_f:  ld.64 r1, r32, 64
         call kixfree
         li   r16, 0
         st.64 r32, r16, 64
-kwa_no: li   r0, -1
+kwa_no: li   r16, 1
+        st.64 r32, r16, 152
+        call kwj_y
+        li   r0, -1
         ret
+
+; kwlack (watch.c's lacking): r0 what the system answered at the directory r11: for want of descriptors or
+; memory (EMFILE, ENFILE, ENOMEM), or at the grant itself, the next drain walks again. Keeps r0. Uses r16-r17.
+kwlack: li   r16, 1
+        st.64 r32, r16, 152
+        rlen r16, r11
+        addi r16, r16, -17
+        jz   r16, kwj_y
+        li   r16, -24
+        eq   r17, r0, r16
+        jnz  r17, kwj_y
+        li   r16, -23
+        eq   r17, r0, r16
+        jnz  r17, kwj_y
+        li   r16, -12
+        eq   r17, r0, r16
+        jz   r17, kwj_r
+kwj_y:  ld.64 r16, r32, 88
+        jnz  r16, kwj_r
+        li   r16, 2
+        st.64 r32, r16, 88
+kwj_r:  ret
 
 ; kwachild: the getdents64 record at r15 (k_fs +80) in the directory r11 (its full path in k_fs +24, r12 bytes):
 ; if lstat says it names a directory, its path below the grant goes on the list. Uses r0-r5, r16-r28; r9 -1 if it
@@ -224,7 +266,7 @@ kwk_z:  li   r16, 0
         host 7
         li   r16, 0
         lt   r17, r0, r16
-        jnz  r17, kwk_r
+        jnz  r17, kwk_x
         ld.64 r16, r63, 72
         ld.32 r16, r16, 24              ; st_mode
         ldc  r17, 0xF000
@@ -264,6 +306,11 @@ kwk_e:  lt   r17, r25, r22
         addi r24, r24, 1
         addi r25, r25, 1
         jmp  kwk_e
+kwk_x:  ld.64 r16, r32, 72              ; not known, and not gone: no directory at WATCH, else a failure
+        jz   r16, kwk_r
+        call kwgone
+        jnz  r17, kwk_r
+        call kwlack
 kwk_f:  li   r9, -1
 kwk_r:  ret
 
@@ -279,3 +326,162 @@ kwp_f:  mov  r1, r3
         call klfr
         li   r9, -1
         ret
+
+; kwsync (watch.c's resync, where the reasons are): something happened to the directory at the path k_fs
+; +56 (r1 bytes; 0: the grant): walked if every part of it is a directory now and none a link, and then what the walk
+; did not meet there watched no longer; if the walk failed, walked once more -> r0 0, or -1 if a directory there now is
+; not watched. R2 not 0, it left, and its watches go first. Uses r37 (the answer), r39 (the length) and what
+; kwadd and kwdrop use; k_fs +24 and +72 are overwritten.
+kwsync: mov  r39, r1
+        ld.64 r16, r32, 72              ; the walk's number
+        addi r16, r16, 1
+        st.64 r32, r16, 72
+        jz   r39, kwz_n
+        jz   r2, kwz_o
+        call kwdrop
+        jmp  kwz_o
+kwz_n:  li   r16, 1                     ; the whole tree: late, and not lame
+        st.64 r32, r16, 144
+        st.64 r32, r39, 152
+kwz_o:  call kwpass
+        mov  r37, r0
+        mov  r1, r39
+        call kwdrop
+        jnz  r37, kwpass
+        li   r0, 0
+        ret
+
+; kwpass: one walk of kwsync's (r39 the path's length) -> r0 0, also if there is no such directory now, or -1 if one is
+; not watched or that may not be known (a directory above it that may not be searched).
+kwpass: jz   r39, kwz_w
+        ld.64 r1, r32, 56               ; the whole path, and each part of it below the grant looked at (lstat)
+        ld.64 r2, r63, 56
+        mov  r3, r39
+        li   r4, 47
+        ld.64 r5, r63, 24
+        call kjoin
+        ld.64 r28, r32, 56
+        rlen r28, r28                   ; the '/' after the grant's path
+        add  r29, r28, r39
+        addi r29, r29, 1                ; the path's end
+kwz_p:  addi r28, r28, 1                ; the next '/' or the end
+        eq   r17, r28, r29
+        jnz  r17, kwz_q
+        ld.64 r20, r63, 24
+        ldx.8 r16, r20, r28
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwz_p
+kwz_q:  ld.64 r20, r63, 24
+        li   r16, 0
+        stx.8 r20, r16, r28
+        ld.64 r1, r63, 24
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        jnz  r0, kwz_g                  ; not there
+        ld.64 r16, r63, 72
+        ld.32 r16, r16, 24              ; st_mode
+        ldc  r17, 0xF000
+        and  r16, r16, r17
+        ldc  r17, 0x4000
+        ne   r17, r16, r17
+        jnz  r17, kwz_d                 ; a link, or a file
+        eq   r17, r28, r29
+        jnz  r17, kwz_w
+        ld.64 r20, r63, 24
+        li   r16, 47
+        stx.8 r20, r16, r28
+        jmp  kwz_p
+kwz_w:  mov  r1, r39
+        jmp  kwadd
+kwz_g:  call kwgone
+        jnz  r17, kwz_d
+        li   r0, -1
+        ret
+kwz_d:  li   r0, 0
+        ret
+
+; kwgone: r0 what the system answered -> r17 1 if it says "not there" (ENOENT, ENOTDIR), else 0. Uses r16.
+kwgone: li   r16, -2
+        eq   r17, r0, r16
+        jnz  r17, kwg_r
+        li   r16, -20
+        eq   r17, r0, r16
+kwg_r:  ret
+
+; kwstat: the grant's path, each part of it looked at (lstat) -> r0 0 if all are directories and none a link (r24 the
+; last one's device, r25 its inode), else not 0. Uses r1-r5, r16-r17, r20-r23; k_fs +24 and +72 are overwritten.
+kwstat: ld.64 r20, r32, 56
+        rlen r21, r20
+        ld.64 r22, r63, 24
+        li   r23, 0
+kwq_c:  ldx.8 r16, r20, r23
+        stx.8 r22, r16, r23
+        addi r23, r23, 1                ; to the next '/' or the end
+        eq   r17, r23, r21
+        jnz  r17, kwq_e
+        ldx.8 r16, r20, r23
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwq_c
+kwq_e:  li   r16, 0
+        stx.8 r22, r16, r23
+        mov  r1, r22
+        call kad
+        mov  r3, r0
+        ld.64 r1, r63, 72
+        call kad
+        mov  r4, r0
+        li   r2, -100
+        li   r5, 256                    ; AT_SYMLINK_NOFOLLOW
+        li   r1, 262                    ; SYS newfstatat
+        host 7
+        jnz  r0, kwq_r
+        ld.64 r16, r63, 72
+        ld.64 r24, r16, 0
+        ld.64 r25, r16, 8
+        ld.32 r16, r16, 24              ; st_mode
+        ldc  r17, 0xF000
+        and  r16, r16, r17
+        ldc  r17, 0x4000
+        ne   r0, r16, r17
+        jnz  r0, kwq_r
+        lt   r17, r23, r21
+        jnz  r17, kwq_c
+kwq_r:  ret
+
+; kwlook (watch.c's look, where the reasons are): does the grant's path still lead to the directory that is
+; watched? r1 1 if that directory says itself that it does not. Nothing there: '*' once, and away. Another one, or back:
+; '*', and the tree walked. Uses r38 and what kwstat and kwsync use.
+kwlook: mov  r38, r1
+        call kwstat
+        jnz  r0, kwq_a
+        jnz  r38, kwq_w
+        ld.64 r16, r32, 112
+        jnz  r16, kwq_w
+        ld.64 r16, r32, 128
+        ne   r17, r16, r24
+        jnz  r17, kwq_w
+        ld.64 r16, r32, 136
+        ne   r17, r16, r25
+        jz   r17, kwq_r
+kwq_w:  st.64 r32, r24, 128
+        st.64 r32, r25, 136
+        li   r16, 0
+        st.64 r32, r16, 112
+        st.64 r32, r16, 88
+        call kpover
+        li   r1, 0
+        jmp  kwsync
+kwq_a:  ld.64 r16, r32, 112
+        jnz  r16, kwq_r
+        li   r16, 1
+        st.64 r32, r16, 112
+        jmp  kpover

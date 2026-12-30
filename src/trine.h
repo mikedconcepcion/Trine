@@ -45,7 +45,7 @@
  *                        the git tag names it. */
 #define TRINE_API            1
 #define TRINE_IMAGE_VERSION  4
-#define TRINE_RELEASE     "1.1.0"
+#define TRINE_RELEASE     "1.1.1"
 uint32_t    trine_api(void);
 const char *trine_release(void);
 

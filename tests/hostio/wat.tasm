@@ -1,0 +1,44 @@
+; tests/hostio/wat.tasm, driven by tests/hostio/move.sh:
+; a watch on the granted directory, then for each byte that arrives on standard input: WAIT on the watch for 4 s,
+; READ it, and write what it named, then a line "--".
+.mem 262144
+.data hs
+        .zero 8
+.data one
+        .zero 8
+.data buf
+        .zero 2048
+.data sep
+        .ascii "--\n"
+        li   r1, 3
+        host 11
+        mov  r20, r0
+loop:   li   r1, 0
+        ldd  r2, one
+        li   r3, 1
+        host 1
+        li   r9, 1
+        ne   r8, r0, r9
+        jnz  r8, done
+        ldd  r1, hs
+        st.64 r1, r20, 0
+        li   r2, 1
+        ldc  r3, 4000
+        host 10
+        mov  r1, r20
+        ldd  r2, buf
+        li   r3, 2048
+        host 1
+        li   r9, 1
+        lt   r8, r0, r9
+        jnz  r8, mark
+        mov  r3, r0
+        li   r1, 1
+        ldd  r2, buf
+        host 2
+mark:   li   r1, 1
+        ldd  r2, sep
+        li   r3, 3
+        host 2
+        jmp  loop
+done:   halt

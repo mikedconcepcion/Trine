@@ -30,6 +30,7 @@
 #                              bytes
 #   tests/test_asm             trine_assemble (the assembler written in Trine) = the C reference: threads, short err
 #   tests/serving/*.tasm       run with a producer that keeps the pipe open
+#   tests/hostio/move.sh       Linux: a watched directory moved out of the grant is watched no longer
 #
 # Expected outputs are worked out by hand or by a separate model, never captured from the engine.
 set -uo pipefail
@@ -251,6 +252,22 @@ piped() {   # name, then the producer's shell command
 }
 piped short_read "printf 'hello\n'; sleep 2; printf 'world\n'"
 piped wait_stdin "sleep 1; printf x"
+# What a watch names once directories have moved, and once a name's middle became a link. WSL 1 does
+# not let a watched directory be moved: there it is not shown.
+moves() {   # $1 what it shows, $2 STEPS for tests/hostio/move.sh, $3 its lines
+    got=$("$TRINE" asm tests/hostio/wat.tasm -o "$TMP/wat.tbin" && STEPS=$2 HELPER='' sh tests/hostio/move.sh \
+          "$TMP/move" "$TRINE" run "$TMP/wat.tbin" --grant "dir:$TMP/move/g" --grant stdin --grant stdout | tr '\n' '|')
+    case "$got" in
+        "$3")      green "  ok  "; echo " watch: $1"; pass=$((pass+1)) ;;
+        "refused|") echo "  skip watch: a watched directory cannot be moved here"; skipped=$((skipped+1)) ;;
+        *)         red "  FAIL"; echo " watch: $1: $got"; fail=$((fail+1)) ;;
+    esac
+}
+if [ "$(uname -s)" = Linux ] && command -v mkfifo > /dev/null 2>&1; then
+    moves "a directory moved away is watched no longer" move \
+        "moved: mv|outside: *no*|within: a z|renamed: z/b/N|linked: e|behind: *no*|lost: *|after: *no*|"
+    moves "nothing behind a link is watched" links "out: p p/s|past: *no*|in: r r/s t|kept: q/s/N|"
+fi
 
 echo
 # A gate that did not run is not a gate that passed. Every count above can be

@@ -1,6 +1,6 @@
 # Trine specification — 1.0
 
-**Version 1.1.0, 2026-12-29. Normative.** This document says what a Trine engine does: the machine, its
+**Version 1.1.1, 2026-12-30. Normative.** This document says what a Trine engine does: the machine, its
 instructions, its memory, its traps and its step count; the image it loads; the API a host embeds it through; and
 the requests the standard host answers. Every fact here that the code also states, from each opcode's number to each trap's name and each limit,
 is checked against the code by `tests/spec_check.sh`, which runs with the test suite. 
@@ -21,7 +21,7 @@ except where §11 names them; the assembler's error messages.
 
 | name | value | changes when |
 |---|---|---|
-| `TRINE_RELEASE` | `1.1.0` | any release |
+| `TRINE_RELEASE` | `1.1.1` | any release |
 | `TRINE_API` | 1 | a call's meaning changes, or one is removed |
 | `TRINE_IMAGE_VERSION` | 4 | an image stops loading |
 | the run log's version | 2 | a log stops replaying (§11.7) |
@@ -1053,8 +1053,16 @@ an empty list, more than 64 handles, a buffer too short for the list or a timeou
   grant is not seen: none of the three watchers follows links.
 - On Linux, after a `*` every directory below the grant is watched again, so one made while events
   were being lost is watched from then on.
-- On Linux, a tree with more directories than the system lets one process watch is `LIMIT` at `WATCH`, and `*`
-  for a directory created later past that limit.
+- A directory moved out of the grant is watched no longer: nothing made in it there is reported (on Linux since
+  1.1.1). One renamed within the grant is reported by its new path. A directory that was deleted or
+  moved away is reported even if a link that leaves the grant has taken its name.
+- The grant's own directory moved away, deleted or replaced: `READ` returns `*`. On Linux nothing is
+  reported while its path leads to no directory, or through a link, and `*` again once a `READ` or a `WAIT` finds one
+  there. A new directory in the place of a deleted one does not wake a `WAIT` that sleeps: a program that must see it
+  waits with a timeout.
+- On Linux, a tree with more directories than the system lets one process watch is `LIMIT` at `WATCH`, and so is one
+  with a directory that may not be read. For a directory that cannot be watched later (past that limit, not permitted)
+  `READ` returns `*`, and changes in it are not reported until its permissions change.
 - `CLOSE` ends a watch. `SIZE` on one is `BAD_HANDLE`.
 
 **Listings.** `OPEN` with mode 2 opens a directory below the grant for reading as text; `r3` may be 0 for the

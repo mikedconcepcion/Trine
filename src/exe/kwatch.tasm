@@ -5,12 +5,16 @@
 ; directory, added down the tree (links not followed) from a list of directories still to watch rather than by
 ; recursion, and a new directory added as it appears.
 ;
-; A watch's state, a pool object of 128 bytes (every allocation counted: klist.tasm's klal): +0 the directory's
+; A watch's state, a pool object of 176 bytes (every allocation counted: klist.tasm's klal): +0 the directory's
 ;   handle (Windows) or inotify's descriptor (Linux, -1 until there is one)  +8 the event (Windows) or the
-;   directories watched (Linux: an index of entries, +0 the watch's number, +17 the path below the grant)
+;   directories watched (Linux: an index of entries, +0 the watch's number, +8 the last walk that met it, +17 the
+;   path below the grant)
 ;   +16 1 while a read is armed (Windows) or the directories' count (Linux)  +24 the buffer  +32 the set's index
-;   (0: none)  +40 its count  +48 1 once too much changed  +56 the grant's real path  +64 kwadd's list
-;   +80 and +120 READ's buffer and count (kwread)  +88 an OVERLAPPED (Windows, 32 bytes).
+;   (0: none)  +40 its count  +48 1 once too much changed  +56 the grant's real path  +64 kwadd's list  +72 the
+;   walk's number (Linux: kwsync)  +80 and +120 READ's buffer and count (kwread)  +88 an OVERLAPPED (Windows, 32
+;   bytes) or (Linux; watch.c's words) owed, +96 this drain's walks for overflows, +104 its reads,
+;   +112 away, +128 and +136 the grant's directory's device and inode when last walked, +144 late, +152 lame,
+; +160 told and +168 drops, of the drain in hand.
 ; Registers: r32 the watch's state; the drains r33-r39; kwadd r9-r15 and r20-r29.
 
 .data kw_sv
@@ -38,7 +42,7 @@ kwh_f:  li   r17, 64
         jz   r17, kwh_g
         addi r39, r39, 1
         jmp  kwh_f
-kwh_g:  li   r1, 128
+kwh_g:  li   r1, 176
         call klal
         li   r16, -1
         eq   r17, r0, r16
@@ -105,7 +109,11 @@ kwh_l:  st.64 r32, r33, 56              ; Linux: inotify, and the tree from the 
         eq   r17, r0, r16
         jnz  r17, kwh_x
         st.64 r32, r0, 8
-        li   r1, 0
+        call kwstat
+        jnz  r0, kwh_m
+        st.64 r32, r24, 128
+        st.64 r32, r25, 136
+kwh_m:  li   r1, 0
         call kwadd
         jz   r0, kwh_k
         call kwfree
@@ -221,7 +229,7 @@ kwread: mov  r32, r36
 
 ; kwslot: r1 a handle (3-63) -> r0 1 if it is ready to WAIT on, 0 if not yet, -1 if it cannot be waited on: a file
 ; to read and a listing always are, a watch once something may have changed (serve.c's ready). Keeps r13, r14 and
-; r32-r39.
+; r32-r35.
 kwslot: call kslot
         li   r16, 2
         eq   r18, r17, r16
@@ -363,8 +371,43 @@ kdw_n:  ldx.32 r16, r33, r35            ; the next entry
 kdw_a:  call kwarm
         jmp  kdw
 kdw_r:  ret
-kdl:    ld.64 r33, r32, 24              ; Linux: read until there is nothing (EAGAIN)
-kdl_g:  mov  r1, r33
+kdl:    li   r16, 0
+        st.64 r32, r16, 96
+        st.64 r32, r16, 104
+        st.64 r32, r16, 160
+        st.64 r32, r16, 168
+        ld.64 r16, r32, 144
+        jz   r16, kdl_q
+        call kpover                     ; the queue may still hold what was before the last walk
+kdl_q:  li   r1, 0
+        call kwlook
+        ld.64 r16, r32, 112
+        jnz  r16, kdl_b
+        ld.64 r36, r32, 88              ; a walk the drain before left to this one
+        jz   r36, kdl_b
+        li   r16, 0
+        st.64 r32, r16, 88
+        li   r16, 1
+        st.64 r32, r16, 96
+        li   r1, 0
+        call kwsync
+        jz   r0, kdl_y                  ; '*', unless that was said already and the walk is owed again
+        ld.64 r16, r32, 88
+        jz   r16, kdl_y
+        ld.64 r16, r32, 168             ; (or took a watch away)
+        jnz  r16, kdl_y
+        li   r16, 2
+        eq   r17, r36, r16
+        jnz  r17, kdl_b
+kdl_y:  call kpover
+kdl_b:  ld.64 r33, r32, 24              ; Linux: read until there is nothing (EAGAIN)
+kdl_g:  ld.64 r16, r32, 104             ; or 64 times: a writer that goes on is no reason to stay
+        addi r16, r16, 1
+        st.64 r32, r16, 104
+        li   r17, 64
+        lt   r17, r17, r16
+        jnz  r17, kdl_x
+        mov  r1, r33
         call kad
         mov  r3, r0
         ld.64 r2, r32, 0
@@ -373,7 +416,9 @@ kdl_g:  mov  r1, r33
         host 7
         li   r16, 0
         le   r17, r0, r16
-        jnz  r17, kdl_x
+        jnz  r17, kdl_0
+        ld.64 r16, r32, 160             ; the grant said that it moved: a whole walk follows
+        jnz  r16, kdl_g
         mov  r34, r0
         li   r35, 0
 kdl_e:  addi r16, r35, 16               ; each inotify_event in turn
@@ -395,19 +440,33 @@ kdl_e:  addi r16, r35, 16               ; each inotify_event in turn
         ldc  r16, 0x4000                ; IN_Q_OVERFLOW
         and  r17, r38, r16
         jz   r17, kdl_w
+        ld.64 r16, r32, 112
+        jnz  r16, kdl_e
         call kpover
+        ld.64 r16, r32, 96              ; a third time in one drain, the writer outruns the walk: '*' now,
+        addi r16, r16, 1                ; and the next drain walks first
+        st.64 r32, r16, 96
+        li   r17, 2
+        lt   r17, r17, r16
+        jnz  r17, kdl_v
         li   r1, 0                      ; ctl:KREWALK  the tree walked again from the grant down, so a
-        call kwadd                      ; directory made while events were lost is watched
+        call kwsync                     ; directory made while events were lost is watched, and one that left is not
         jmp  kdl_e
+kdl_v:  li   r16, 1
+        st.64 r32, r16, 88
+        jmp  kdl_x
 kdl_w:  mov  r1, r36
         call kwdir
         li   r16, -1
         eq   r17, r0, r16
         jnz  r17, kdl_e
         mov  r36, r0
+        rlen r28, r2
+        addi r28, r28, -17              ; 0: the grant's own directory
         ldc  r16, 0x8000                ; IN_IGNORED: no longer watched, its place taken by the last
         and  r17, r38, r16
         jz   r17, kdl_n
+        mov  r37, r28
         mov  r1, r2
         call klfr
         ld.64 r9, r32, 16
@@ -420,26 +479,46 @@ kdl_w:  mov  r1, r36
         ld.64 r1, r32, 8
         mov  r2, r36
         call kixs
-        jmp  kdl_e
-kdl_n:  jz   r39, kdl_s                 ; a name: the path below the grant
+        jnz  r37, kdl_e
+        jmp  kdl_o
+kdl_n:  jnz  r28, kdl_i
+        ldc  r16, 0xC00                 ; the grant's own directory deleted or moved
+        and  r17, r38, r16
+        jnz  r17, kdl_o
+kdl_i:  ld.64 r16, r32, 112             ; nothing is named while the grant is away
+        jnz  r16, kdl_e
+        jz   r39, kdl_s                 ; a name: the path below the grant
         ldx.8 r16, r33, r37
         jz   r16, kdl_s
         mov  r1, r2
         call kwrel
         mov  r36, r0
-        mov  r1, r36
+        ldc  r16, 0x40000000            ; a directory (IN_ISDIR) gone (IN_MOVED_FROM, IN_DELETE) is named whatever
+        and  r17, r38, r16              ; has its name now: it may be a link to where it went
+        jz   r17, kdl_m
+        li   r16, 576
+        and  r17, r38, r16
+        jnz  r17, kdl_a
+kdl_m:  mov  r1, r36
         call kwout                      ; a link that leaves the grant is not named
-        jnz  r17, kdl_e
-        mov  r1, r36
+        jnz  r17, kdl_h
+kdl_a:  mov  r1, r36
         call kpadd
-        ldc  r16, 0x40000000            ; a new directory (IN_ISDIR, IN_CREATE or IN_MOVED_TO): watched too
+kdl_h:  ldc  r16, 0x40000000            ; a directory made, gone or moved (IN_CREATE, IN_DELETE, IN_MOVED_FROM,
+        and  r17, r38, r16              ; IN_MOVED_TO): what is watched is what is there now
+        jz   r17, kdl_e
+        li   r16, 960
+        and  r17, r38, r16
+        jnz  r17, kdl_j
+        li   r16, 4                     ; or its permissions changed (IN_ATTRIB), after a walk that failed
         and  r17, r38, r16
         jz   r17, kdl_e
-        li   r16, 384
-        and  r17, r38, r16
-        jz   r17, kdl_e
-        mov  r1, r36
-        call kwadd
+        ld.64 r16, r32, 152
+        jz   r16, kdl_e
+kdl_j:  mov  r1, r36
+        li   r16, 576
+        and  r2, r38, r16               ; gone or moved away: its watches go first
+        call kwsync
         jz   r0, kdl_e
         call kpover                     ; past the limit: a rescan
         jmp  kdl_e
@@ -448,7 +527,6 @@ kdl_s:  ldc  r16, 0xC00                 ; the directory itself deleted or moved
         jz   r17, kdl_e
         rlen r21, r2
         addi r21, r21, -17
-        jz   r21, kdl_o
         ld.64 r20, r63, 56
         li   r22, 0
 kdl_c:  lt   r17, r22, r21
@@ -461,9 +539,36 @@ kdl_c:  lt   r17, r22, r21
 kdl_p:  mov  r1, r21
         call kpadd
         jmp  kdl_e
-kdl_o:  call kpover                     ; the grant itself went away
-        jmp  kdl_e
-kdl_x:  ret
+kdl_o:  li   r16, 1                     ; the grant itself went away: one look, when the queue is empty, however often
+        st.64 r32, r16, 160
+        jmp  kdl_g
+kdl_0:  ld.64 r16, r32, 160
+        jnz  r16, kdl_t
+        st.64 r32, r16, 144             ; the queue is empty: what comes now is from after the last walk
+        jmp  kdl_x
+kdl_t:  ld.64 r16, r32, 96
+        addi r16, r16, 1
+        st.64 r32, r16, 96
+        li   r17, 2
+        lt   r17, r17, r16
+        jnz  r17, kdl_x
+        li   r16, 0
+        st.64 r32, r16, 160
+        li   r1, 1
+        call kwlook
+        jmp  kdl_g
+kdl_x:  ld.64 r16, r32, 160
+        jz   r16, kdl_k
+        ld.64 r17, r32, 112
+        jnz  r17, kdl_k
+        st.64 r32, r16, 88              ; no walk was left for it: the next drain walks first
+        call kpover
+kdl_k:  ld.64 r16, r32, 104             ; a drain that read anything looks again before a name is given
+        li   r17, 2
+        lt   r17, r16, r17
+        li   r1, 0
+        jz   r17, kwlook
+        ret
 
 ; kwout (watch.c's link_out): the path k_fs +56 (r1 bytes, '/' between its names) below the grant -> r17
 ; 1 if it is a link whose real place is outside the grant, or nowhere: OPEN denies it, so it is not named. Keeps
@@ -527,6 +632,66 @@ kwo_r:  ld.64 r33, r63, 120
         ld.64 r36, r63, 128
         ld.64 r37, r63, 136
         ret
+
+; kwdrop (watch.c's drop_unmet): of the directories watched at the path k_fs +56 (r1 bytes; 0: the grant)
+; and below it, those the last walk did not meet are watched no longer: the watch taken away, the entry freed, its
+; place taken by the last. Uses r0-r5, r16-r17, r20-r26 and klfr's.
+kwdrop: mov  r23, r1
+        ld.64 r24, r32, 16              ; ctl:KWSTAY  from the last place to the first
+kwx_l:  jz   r24, kwx_d
+        addi r24, r24, -1
+        ld.64 r1, r32, 8
+        mov  r2, r24
+        call kixg
+        mov  r25, r0
+        jz   r23, kwx_r
+        rlen r21, r25
+        addi r21, r21, -17              ; its path's length: the same, or longer with a '/' after the same bytes
+        lt   r17, r21, r23
+        jnz  r17, kwx_l
+        ld.64 r20, r63, 56
+        li   r22, 0
+kwx_c:  lt   r17, r22, r23
+        jz   r17, kwx_e
+        ldx.8 r16, r20, r22
+        addi r17, r22, 17
+        ldx.8 r17, r25, r17
+        ne   r17, r16, r17
+        jnz  r17, kwx_l
+        addi r22, r22, 1
+        jmp  kwx_c
+kwx_e:  eq   r17, r21, r23
+        jnz  r17, kwx_r
+        addi r17, r23, 17
+        ldx.8 r16, r25, r17
+        li   r17, 47
+        ne   r17, r16, r17
+        jnz  r17, kwx_l
+kwx_r:  ld.64 r16, r25, 8               ; the walk that met it, and the last
+        ld.64 r17, r32, 72
+        eq   r17, r16, r17
+        jnz  r17, kwx_l
+        ld.64 r2, r32, 0
+        ld.64 r3, r25, 0
+        li   r1, 255                    ; SYS inotify_rm_watch: refused when the directory is gone
+        host 7
+        mov  r1, r25
+        call klfr
+        ld.64 r26, r32, 16
+        addi r26, r26, -1
+        st.64 r32, r26, 16
+        ld.64 r1, r32, 8
+        mov  r2, r26
+        call kixg
+        mov  r3, r0
+        ld.64 r1, r32, 8
+        mov  r2, r24
+        call kixs
+        ld.64 r16, r32, 168
+        addi r16, r16, 1
+        st.64 r32, r16, 168
+        jmp  kwx_l
+kwx_d:  ret
 
 ; kwdir: r1 a watch's number -> r0 its place among the directories watched, r2 its entry; or r0 -1. Uses r16-r17,
 ; r20-r22.

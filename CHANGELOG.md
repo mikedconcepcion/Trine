@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.1 (2026-12-30)
+
+Faults and checks only. Every program gives the same bytes, step counts and traps as on 1.1.0, and an embedder changes
+nothing.
+
+- **Linux: a watch named files outside its grant.** A program with a watch went on learning the names of files made in a
+  directory after it was moved out of the grant, behind a link that took a directory's place, and in the grant's own
+  directory once it, or a directory above it, was moved. It could not open them. `trine run`, the standard host and
+  native executables all did it, and no longer do. If you use `host/` on Linux, take this one. One case is left: a
+  directory above the grant moved away and back between two reads, and a file made in the grant and removed again
+  meanwhile; the system tells nobody.
+- **Linux: a watch went deaf without a word** when the grant's directory was deleted and made anew, or replaced, or
+  could not be read for a moment. Now it answers `*`, "look again yourself", and goes on. A `READ` of a watch returns
+  however busily another program writes.
+- **A native executable on a processor without AVX2 and FMA** died with "Illegal instruction". Now it says what it needs
+  and ends with status 1 before anything has run. A program that uses neither runs there as before.
+- **Three lists of the compiler are bounded where they are appended to.** No program is known that filled one; if one
+  did, it now runs interpreted.
+- **Windows:** `trine run`'s standard error is binary, as its standard output was; and two builds of the same sources in
+  the same folder give the same bytes.
+- `./build.sh exegen` needs no GNU awk.
+
 ## 1.1.0 (2026-12-29)
 
 The first public release. Versions before it were not published.

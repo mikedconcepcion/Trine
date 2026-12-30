@@ -4,7 +4,6 @@
 
 #ifdef TJIT_X64
 
-typedef struct { size_t at; uint32_t target; int back; } Fix;
 
 #ifdef TRINE_JIT_COUNT_LIFE   /* MEASUREMENT ONLY (jit_x64.h says what) */
 #include <inttypes.h>
@@ -41,15 +40,21 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
      * lbl skips them. Backward edges (already inside the loop) target lbl;
      * fall-through, forward branches and entry stubs target lbl_pre. */
     size_t *lbl_pre = calloc((size_t)(hi - lo) + 1, sizeof *lbl_pre);
-    Fix    *bfix = calloc((size_t)(hi - lo) + 1, sizeof *bfix);
+    /* The room of bfix and cfix, and half of cold's (jit_exit.c, jfix_room) */
+#ifdef TRINE_JIT_CTL_LISTS_ONE      /* CONTROL ONLY when defined: lists any branching region fills */
+    e->jcap = 1;
+#else
+    e->jcap = (int)(hi - lo) + 1;
+#endif
+    Fix    *bfix = calloc((size_t)e->jcap, sizeof *bfix);
     size_t  nefix_cap = (size_t)(hi - lo) * JIT_EXITS_PER_WORD + 64;      /* jit_x64.h */
     size_t *efix = calloc(nefix_cap, sizeof *efix);
     e->efcap = nefix_cap;                   /* efix_put (jit_exit.c) appends no further */
     int     nefix = 0;
     int     nbfix = 0;
     /* every compiled call and ret jumps to the region's CHAIN (under TRINE_JIT_ONE_CHAIN) */
-    size_t *cfix = calloc((size_t)(hi - lo) + 1, sizeof *cfix);
-    Cold   *cold = calloc(2 * (size_t)(hi - lo) + 1, sizeof *cold);
+    size_t *cfix = calloc((size_t)e->jcap, sizeof *cfix);
+    Cold   *cold = calloc(2 * (size_t)e->jcap, sizeof *cold);
     int     ncold = 0;
     int     ncfix = 0;
     /* a door emitted in the body (its place + 1; 0: behind the body), and the rets' out-of-line halves */
@@ -148,7 +153,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
 /* each transfer through the chain carries its own copy of it (jit_exit.c's emit_chain), so each has its own
  * indirect jump for the processor to predict. */
 #ifdef TRINE_JIT_ONE_CHAIN
-#define CHAIN_JMP() do { e8(e,0xE9); cfix[ncfix++] = e->n; e32(e,0); } while (0)
+#define CHAIN_JMP() do { e8(e,0xE9); cfix_put(e, cfix, &ncfix); } while (0)
 #else
 #define CHAIN_JMP() emit_chain(e, efix, &nefix)
 #endif
@@ -643,9 +648,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2,                                    /* test r10, r10 */
                   0x0F,0x8F);                                        /* jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(3, b); LIFE_SITE(3, a); WEB_SKIP(b, i); WEB_SKIP(a, i);
             ld_a(e, b); ld_to(e, 11, b + 1);                         /* the source  */
             emit_copy_ref(e, 0, i, blk_count, efix, &nefix);         /* r9 = from   */
@@ -692,9 +695,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b);
             if (op == OP_VMIN32 || op == OP_VMAX32) emit_span32(e, op, b, i, blk_count, efix, &nefix);
             else emit_span(e, op, b, i, blk_count, efix, &nefix);
@@ -712,9 +713,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b); LIFE_SITE(4, a);
             if (op == OP_VSEL32) emit_vsel32(e, a, b, c, i, blk_count, efix, &nefix);
             else emit_vsel(e, op, a, b, c, i, blk_count, efix, &nefix);
@@ -758,9 +757,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b); LIFE_SITE(4, a);
             if (op == OP_VI2F32) emit_vi2f(e, a, b, i, blk_count, efix, &nefix);
             else emit_vmap(e, op, a, b, c, i, blk_count, efix, &nefix);
@@ -779,9 +776,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b); LIFE_SITE(4, b + 2); LIFE_SITE(4, a);
             emit_vgroup(e, a, b, c, i, blk_count, efix, &nefix);
             if (UNSLOTTED(a)) copy_check(e, SLIVE(i), i + 1, blk_count, efix, &nefix);
@@ -802,9 +797,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b); LIFE_SITE(4, c); LIFE_SITE(4, a);
             emit_vdotn(e, a, b, c, i, blk_count, efix, &nefix);
             if (UNSLOTTED(a)) copy_check(e, SLIVE(i), i + 1, blk_count, efix, &nefix);
@@ -820,9 +813,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                   0x4D,0x89,0xC2, 0x4D,0x01,0xFA, 0x49,0x81,0xC2);   /* r10 = r8 + r15 + */
             e32(e, nx - i);                                          /*   the rest of the block */
             EB(e, 0x4D,0x85,0xD2, 0x0F,0x8F);                        /* test r10, r10; jg: the interpreter */
-            cold[ncold].at = e->n; e32(e,0);
-            cold[ncold].ra = e->ra;
-            cold[ncold++].pc = i;
+            cold_put(e, cold, &ncold, i);
             LIFE_SITE(4, b); LIFE_SITE(4, c);
             emit_vdot(e, op, a, b, c, i, blk_count, efix, &nefix);
             st_a(e, a);
@@ -854,8 +845,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
             add_steps(e, blk_count); blk_count = 0;
             if (e->ra && (t < e->ra->head || t > e->ra->end)) RA_EXIT_FLUSH();   /* part 3: leaves the loop */
             if (t >= lo && t < hi) {
-                e8(e,0xE9); bfix[nbfix].at = e->n; bfix[nbfix].target = t;
-                bfix[nbfix].back = (t <= i); nbfix++; e32(e,0);
+                e8(e,0xE9); bfix_put(e, bfix, &nbfix, t, t <= i);
             } else branch_out(e, t, efix, &nefix, cfix, &ncfix);
             break;
         }
@@ -873,16 +863,14 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
             e8(e,0x48); e8(e,0x85); e8(e,0xC0);            /* test rax,rax */
             if (t >= lo && t < hi && !leaves) {
                 e8(e,0x0F); e8(e, op == OP_JZ ? 0x84 : 0x85);
-                bfix[nbfix].at = e->n; bfix[nbfix].target = t;
-                bfix[nbfix].back = (t <= i); nbfix++; e32(e,0);
+                bfix_put(e, bfix, &nbfix, t, t <= i);
             } else {
                 /* taken leaves the region, or an allocated loop: branch over an inline exit */
                 e8(e,0x0F); e8(e, op == OP_JZ ? 0x85 : 0x84);
                 size_t over = e->n; e32(e,0);
                 if (leaves) RA_EXIT_FLUSH();
                 if (t >= lo && t < hi) {
-                    e8(e,0xE9); bfix[nbfix].at = e->n; bfix[nbfix].target = t;
-                    bfix[nbfix].back = (t <= i); nbfix++; e32(e,0);
+                    e8(e,0xE9); bfix_put(e, bfix, &nbfix, t, t <= i);
                 } else
                     branch_out(e, t, efix, &nefix, cfix, &ncfix);
                 if (e->n <= e->cap) {
@@ -923,8 +911,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                         live |= 1 << k;
                     }
                 WEB_GUARDS(0, t);
-                e8(e,0xE9); bfix[nbfix].at = e->n; bfix[nbfix].target = t;
-                bfix[nbfix].back = 0; nbfix++; e32(e,0);       /* jmp lbl_pre[t] */
+                e8(e,0xE9); bfix_put(e, bfix, &nbfix, t, 0);   /* jmp lbl_pre[t] */
             } else {
                 e8(e,0xB8); e32(e,t);                          /* mov eax, target   */
                 CHAIN_JMP();                                  /* the chain         */
@@ -1004,8 +991,7 @@ size_t emit_region(Emit *e, const TrineImage *img, uint32_t lo,
                         live |= 1 << k;
                     }
                 WEB_GUARDS(0, t);
-                e8(e,0xE9); bfix[nbfix].at = e->n; bfix[nbfix].target = t;
-                bfix[nbfix].back = 0; nbfix++; e32(e,0);       /* jmp lbl_pre[t] */
+                e8(e,0xE9); bfix_put(e, bfix, &nbfix, t, 0);   /* jmp lbl_pre[t] */
             } else {
                 e8(e,0xB8); e32(e,t);                          /* mov eax, target   */
                 CHAIN_JMP();                                  /* the chain         */

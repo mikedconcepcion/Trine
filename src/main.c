@@ -21,6 +21,7 @@ static void stdout_binary(void)
 {
 #if defined(_WIN32)
     (void)_setmode(_fileno(stdout), _O_BINARY);
+    (void)_setmode(_fileno(stderr), _O_BINARY);  /* A guest's bytes, as an executable writes them */
     (void)_setmode(_fileno(stdin), _O_BINARY);   /* the host's READ is bytes too */
 #endif
 }

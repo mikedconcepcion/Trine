@@ -14,7 +14,8 @@
 #   7 CALL  import r1 (its index in imports.inc), r2-r9 its first eight arguments: the answer, and GetLastError()
 #           in K's r1 (K calls the system itself; READ, WRITE and CLOCK were services here before)
 #   8 BASE  the address of space r1
-# When K halts the process exits with K's r1; any other stop of K's exits with 5.
+# When K halts the process exits with K's r1; any other stop of K's exits with 5. On a processor without what the
+# compiled code uses (AVX2, FMA) it says so on standard error and exits with 1 before anything else .
         .intel_syntax noprefix
         .text
         .set CTXP, 0
@@ -24,6 +25,7 @@
         .set KSTEPS, 33664
         .set KREGS, 33672
         .set S, 309248          # +0 the spaces' addresses (K, P, .data)  +24 P's stop  +32 K's next word
+        .set CPU1, 0x18801000   # cpuid leaf 1, ecx: bits 12 (FMA), 23 (POPCNT), 27 (OSXSAVE), 28 (AVX)
         .include "imports.inc"  # the import address table, at 0x140001000: I_name, each one's offset in it
         .set ioff, 0
         .macro ioffset n
@@ -33,8 +35,44 @@
         IMPORTS ioffset
 
 start:  sub     rsp, 72                         # 32 for the callee, up to three arguments more, aligned
-        mov     r13, [rip + t_data]
         movabs  r15, 0x140001000
+        cmp     qword ptr [rip + t_need], 0     # what the program's compiled code uses must be here
+        je      2f
+        xor     eax, eax                        # first: the processor describes itself up to leaf 7
+        cpuid
+        cmp     eax, 7
+        jb      1f
+        push    1                               # (push and pop: two bytes less than mov each time)
+        pop     rax
+        cpuid
+        not     ecx
+        test    ecx, CPU1                       # FMA, POPCNT, AVX, and OSXSAVE: xgetbv may be asked
+        jnz     1f
+        xor     ecx, ecx
+        xgetbv
+        not     eax
+        test    al, 6                           # the system keeps the vector registers (XMM and YMM)
+        jnz     1f
+        push    7
+        pop     rax
+        xor     ecx, ecx
+        cpuid
+        test    bl, 0x20                        # AVX2
+        jnz     2f
+1:      push    -12                             # standard error; exit 1, as trine run when it runs nothing
+        pop     rcx
+        call    [r15 + I_GetStdHandle]
+        mov     rcx, rax
+        lea     rdx, [rip + cpumsg]
+        push    56                              # cpumsg's length
+        pop     r8
+        lea     r9, [rsp + 56]
+        and     qword ptr [rsp + 32], 0
+        call    [r15 + I_WriteFile]
+        push    1
+        pop     rcx
+        call    [r15 + I_ExitProcess]
+2:      mov     r13, [rip + t_data]
         xor     ecx, ecx                        # P's memory: VirtualAlloc(0, n_mem, commit | reserve, read-write)
         mov     rdx, [rip + t_pnmem]
         mov     r8d, 0x3000
@@ -198,6 +236,10 @@ s_resume:
         inc     eax
         jmp     pgo
 
+cpumsg: .ascii  "trine: this program needs a processor with AVX2 and FMA\n"
+        .if . - cpumsg - 56
+        .error "cpumsg is not 56 bytes"
+        .endif
         .balign 8
 t_data:   .quad 0       # .data's address
 t_pnmem:  .quad 0       # P's memory's size
@@ -214,3 +256,5 @@ t_pcode:  .quad 0
 t_kent:   .quad 0       # K's
 t_kcode:  .quad 0
 t_kst:    .quad 0       # k_st's offset in K's memory
+t_need:   .quad 0       # 1 if P uses an instruction compiled with AVX2 or FMA
+          .org start + 1024     # the room pe.tasm and elf.tasm keep for all this: more does not assemble

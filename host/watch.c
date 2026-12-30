@@ -97,8 +97,16 @@ int64_t tsh_pend_read(TshPend *s, uint8_t *out, size_t n)
 #define MASK (IN_CREATE | IN_DELETE | IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB | \
               IN_DELETE_SELF | IN_MOVE_SELF)
 
-typedef struct { int wd; char *rel; } Dir;
-struct TshWatch { TshPend pend; int fd; char *root; Dir *d; size_t nd, capd; };
+typedef struct { int wd; char *rel; unsigned walk; } Dir;          /* walk: the last walk that met it */
+struct TshWatch {
+    TshPend pend; int fd; char *root; Dir *d; size_t nd, capd; unsigned walk;
+    int owed;                   /* the next drain walks first: 1 to say `*` in any case, 2 once a walk succeeds again */
+    int away;                   /* the grant's path leads to no directory now */
+    dev_t dev; ino_t ino;       /* the directory it led to when last walked */
+    int late;                   /* The tree was walked and the queue not empty since: `*`, and no names */
+    int lame;                   /* the last walk of the tree, or one since, left something unwatched */
+    unsigned drops;             /* watches taken away */
+};
 
 static char *rel_join(const char *a, const char *b, size_t blen)
 {
@@ -119,42 +127,153 @@ static Dir *dir_of(TshWatch *w, int wd)
     return NULL;
 }
 
+static int gone(int e) { return e == ENOENT || e == ENOTDIR; }
+
+/* A walk that failed at `rel` for want of descriptors or memory, not of permission or watches, is tried
+ * again; at the grant itself whatever the reason, for then nothing would ever be heard again. */
+static int lacking(TshWatch *w, const char *rel, int e)
+{
+    w->lame = 1;
+    if (!w->owed && (!*rel || e == EMFILE || e == ENFILE || e == ENOMEM)) w->owed = 2;
+    return -1;
+}
+
 /* Watch `rel` and every directory below it (links are not followed). -1 if one
- * could not be watched (the system's limit on watches, or memory). */
+ * could not be watched (the system's limit on watches, or memory); one that is
+ * gone by now is no failure: its parent's events say so. A directory
+ * is closed before the ones in it are opened: one descriptor, however deep. */
 static int add_tree(TshWatch *w, const char *rel)
 {
     char *path = *rel ? tsh_join(w->root, rel) : rel_join("", w->root, strlen(w->root));
     char *copy = rel_join("", rel, strlen(rel));
     int wd = path && copy ? inotify_add_watch(w->fd, path, MASK | IN_ONLYDIR | IN_DONT_FOLLOW) : -1;
-    if (wd < 0) { free(path); free(copy); return -1; }
+    if (wd < 0) {
+        int e = path && copy ? errno : ENOMEM;
+        free(path); free(copy);
+        return *rel && gone(e) ? 0 : lacking(w, rel, e);
+    }
     Dir *d = dir_of(w, wd);
-    if (d) { free(d->rel); d->rel = copy; }
+    if (d) { free(d->rel); d->rel = copy; d->walk = w->walk; }
     else {
         if (w->nd == w->capd) {
             size_t c = w->capd ? w->capd * 2 : 16;
             Dir *g = realloc(w->d, c * sizeof *g);
-            if (!g) { free(copy); free(path); return -1; }
+            if (!g) { free(copy); free(path); return lacking(w, rel, ENOMEM); }
             w->d = g; w->capd = c;
         }
-        w->d[w->nd++] = (Dir){ wd, copy };
+        w->d[w->nd++] = (Dir){ wd, copy, w->walk };
     }
-    int rc = 0;
     DIR *dp = opendir(path);
+    int rc = dp || gone(errno) ? 0 : lacking(w, rel, errno);   /* What is in it is not known */
     struct dirent *de;
+    char **sub = NULL;
+    size_t n = 0, cap = 0;
     while (dp && (de = readdir(dp)) != NULL) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
         char *child = tsh_join(path, de->d_name);
         struct stat st;
-        if (child && lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
-            char *crel = rel_join(rel, de->d_name, strlen(de->d_name));
-            if (!crel || add_tree(w, crel)) rc = -1;
-            free(crel);
+        if (!child) rc = lacking(w, rel, ENOMEM);
+        else if (lstat(child, &st)) {                          /* Perhaps a directory; WATCH lets it pass */
+            if (w->walk && !gone(errno) && errno != ENAMETOOLONG) rc = lacking(w, rel, errno);
+        } else if (S_ISDIR(st.st_mode)) {
+            if (n == cap) {
+                char **g = realloc(sub, (cap ? cap * 2 : 16) * sizeof *g);
+                if (g) { sub = g; cap = cap ? cap * 2 : 16; }
+            }
+            char *crel = n < cap ? rel_join(rel, de->d_name, strlen(de->d_name)) : NULL;
+            if (crel) sub[n++] = crel;
+            else rc = lacking(w, rel, ENOMEM);
         }
         free(child);
     }
     if (dp) closedir(dp);
     free(path);
+    for (size_t i = 0; i < n; i++) { if (add_tree(w, sub[i])) rc = -1; free(sub[i]); }
+    free(sub);
     return rc;
+}
+
+/* Of the directories watched at `rel` and below it, those the last walk did not
+ * meet are watched no longer. A watch follows the directory, not its name: one moved out of the grant would go on being
+ * reported, under the path it had. What the queue still holds of a watch taken away names no directory: dropped. */
+static void drop_unmet(TshWatch *w, const char *rel)
+{
+#ifdef TRINE_HOST_CTL_WATCHSTAY     /* CONTROL ONLY when defined: a directory moved away stays watched, as before */
+    (void)w; (void)rel;
+#else
+    size_t len = strlen(rel);
+    for (size_t i = w->nd; i-- > 0; ) {
+        const char *r = w->d[i].rel;
+        if (w->d[i].walk == w->walk || strncmp(r, rel, len) || (len && r[len] && r[len] != '/')) continue;
+        inotify_rm_watch(w->fd, w->d[i].wd);        /* refused when the directory is gone, and its watch with it */
+        free(w->d[i].rel);
+        w->d[i] = w->d[--w->nd];
+        w->drops++;
+    }
+#endif
+}
+
+/* Is every part of `path` from its '/' at i on a directory now, and none of them a link? The system follows a link in
+ * the middle of a path whatever is asked of it, and what is behind one is not the grant's. 1, and `st` the whole
+ * path's; 0 if not; -1 if that may not be known (a directory above it that may not be searched). */
+static int all_dirs(char *path, size_t i, struct stat *st)
+{
+    for (;;) {
+        i++;                                                   /* past the '/' */
+        while (path[i] && path[i] != '/') i++;
+        char c = path[i];
+        path[i] = 0;
+        int ok = lstat(path, st) == 0 ? S_ISDIR(st->st_mode) : gone(errno) ? 0 : -1;
+        path[i] = c;
+        if (ok <= 0 || !c) return ok;
+    }
+}
+
+/* Something happened to the directory `rel` (""; the grant): made, gone, moved, exchanged, or not known. An
+ * event says what was; what is there now is what is watched. So: walked if it is there, each directory met keeping the
+ * watch it has or getting one, and after that (taking a watch away puts an event on the queue, and all of a
+ * large tree's would fill it again) those not met watched no longer. Their places may be the ones the walk lacked, so
+ * after a failure it walks once more. -1 if a directory there now is not watched. Of one that `left`, the
+ * watches go first, also if it is back: the queue may hold what happened to it elsewhere. And of the whole tree: what
+ * the queue holds may be from before, so nothing is named until it has been empty (tsh_watch_ready). */
+static int resync(TshWatch *w, const char *rel, int left)
+{
+    int rc = 0;
+    char *path = *rel ? tsh_join(w->root, rel) : NULL;
+    w->walk++;
+    if (left) drop_unmet(w, rel);
+    if (!*rel) { w->late = 1; w->lame = 0; }
+    for (int pass = 0; pass < 2; pass++) {
+        struct stat st;
+        int there = path ? all_dirs(path, strlen(w->root), &st) : *rel ? lacking(w, rel, ENOMEM) : 1;
+        rc = there > 0 ? add_tree(w, rel) : there;
+        if (pass == 0) drop_unmet(w, rel);
+        if (!rc) break;
+    }
+    free(path);
+    return rc;
+}
+
+/* Does the grant's path still lead to the directory that is watched? inotify tells of a directory that it
+ * was moved or deleted, but not of its parent's move, and never of what has taken its place. So each drain looks, and
+ * once more, when the queue is empty, if the directory said so itself (`told`: a new one may have got the old one's
+ * number; what is on the queue until then is of no use: a whole walk follows). Nothing there: a
+ * `*`, and until there is, nothing is named; the watches stay, so that one that comes back wakes a WAIT. A
+ * link anywhere in the path leads elsewhere (the path was the real one), and a drain that read anything looks again at
+ * its end, before a name is given. */
+static void look(TshWatch *w, int told)
+{
+    struct stat st;
+    if (all_dirs(w->root, 0, &st) <= 0) {
+        if (!w->away) tsh_pend_over(&w->pend);
+        w->away = 1;
+        return;
+    }
+    if (!told && !w->away && st.st_dev == w->dev && st.st_ino == w->ino) return;
+    w->dev = st.st_dev; w->ino = st.st_ino;
+    w->away = w->owed = 0;
+    tsh_pend_over(&w->pend);
+    resync(w, "", 0);
 }
 
 int64_t tsh_watch_open(const char *real, TshWatch **out)
@@ -164,6 +283,8 @@ int64_t tsh_watch_open(const char *real, TshWatch **out)
     w->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     w->root = rel_join("", real, strlen(real));
     if (w->fd < 0 || !w->root) { tsh_watch_close(w); return TSH_IO; }
+    struct stat st;
+    if (lstat(w->root, &st) == 0) { w->dev = st.st_dev; w->ino = st.st_ino; }
     if (add_tree(w, "")) { tsh_watch_close(w); return TSH_LIMIT; }   /* past the system's watches */
     *out = w;
     return 0;
@@ -179,7 +300,7 @@ void tsh_watch_close(TshWatch *w)
     free(w);
 }
 
-/* a name that is a link whose real place is outside the grant, or nowhere. OPEN denies it and
+/* A name that is a link whose real place is outside the grant, or nowhere. OPEN denies it and
  * a listing hides it, so a watch does not name it. */
 static int link_out(TshWatch *w, const char *rel)
 {
@@ -198,36 +319,62 @@ static int link_out(TshWatch *w, const char *rel)
 int tsh_watch_ready(TshWatch *w)
 {
     _Alignas(struct inotify_event) char buf[65536];
-    for (;;) {
+    int walks = 0, seen = 0, told = 0;                     /* told: the grant's own directory says that it moved */
+    if (w->late) tsh_pend_over(&w->pend);
+    look(w, 0);
+    if (w->owed && !w->away) {
+        int said = w->owed == 2;
+        unsigned was = w->drops;
+        w->owed = 0; walks = 1;                                /* said before, owed again, and nothing lost: silence */
+        if (!resync(w, "", 0) || !w->owed || !said || w->drops != was) tsh_pend_over(&w->pend);
+    }
+    for (int reads = 0; reads < 64; reads++) {             /* A writer that goes on is no reason to stay */
         ssize_t got = read(w->fd, buf, sizeof buf);
-        if (got <= 0) break;                                   /* EAGAIN: drained */
-        for (char *p = buf; p < buf + got; ) {
+        if (got <= 0 && !told) { w->late = 0; break; }         /* EAGAIN: drained */
+        if (got <= 0) {                                        /* one look, however often it moved */
+            if (++walks > 2) break;
+            told = 0;
+            look(w, 1);
+            continue;
+        }
+        seen = 1;
+        for (char *p = buf; p < buf + got && !told; ) {
             struct inotify_event *ev = (struct inotify_event *)p;
             p += sizeof *ev + ev->len;
             if (ev->mask & IN_Q_OVERFLOW) {
+                if (w->away) continue;
                 tsh_pend_over(&w->pend);
 #ifndef TRINE_HOST_CTL_NOREWALK    /* CONTROL ONLY when defined: the tree is not walked again */
-                add_tree(w, "");       /* a directory made while events were lost is watched */
+                /* A directory made meanwhile is watched, one that left is not.
+                 * a third time in one READ, the writer outruns the walk: `*` now, and the next READ walks */
+                if (++walks > 2) { w->owed = 1; goto out; }
+                resync(w, "", 0);
 #endif
                 continue;
             }
             Dir *d = dir_of(w, ev->wd);
             if (!d) continue;
-            if (ev->mask & IN_IGNORED) { free(d->rel); *d = w->d[--w->nd]; continue; }
+            int top = !d->rel[0];
+            if (ev->mask & IN_IGNORED) { free(d->rel); *d = w->d[--w->nd]; if (top) told = 1; continue; }
+            if (top && (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF))) { told = 1; continue; }
+            if (w->away) continue;
             if (ev->len && ev->name[0]) {
                 char *rel = rel_join(d->rel, ev->name, strlen(ev->name));
                 if (!rel) { tsh_pend_over(&w->pend); continue; }
-                if (link_out(w, rel)) { free(rel); continue; }
-                tsh_pend_add(&w->pend, rel, strlen(rel));
-                if ((ev->mask & IN_ISDIR) && (ev->mask & (IN_CREATE | IN_MOVED_TO)) && add_tree(w, rel))
+                /* A directory that is gone is named whatever has its name now, which may be a link to where
+                 * it went. And what is watched is what is there now */
+                int dir = (ev->mask & IN_ISDIR) != 0, left = dir && (ev->mask & (IN_MOVED_FROM | IN_DELETE));
+                if (left || !link_out(w, rel)) tsh_pend_add(&w->pend, rel, strlen(rel));
+                unsigned walk = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | (w->lame ? IN_ATTRIB : 0);
+                if (dir && (ev->mask & walk) && resync(w, rel, left))
                     tsh_pend_over(&w->pend);           /* a new directory past the limit: rescan */
                 free(rel);
-            } else if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) {
-                if (d->rel[0]) tsh_pend_add(&w->pend, d->rel, strlen(d->rel));
-                else tsh_pend_over(&w->pend);                  /* the grant itself went away */
-            }
+            } else if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) tsh_pend_add(&w->pend, d->rel, strlen(d->rel));
         }
     }
+out:
+    if (told && !w->away) { w->owed = 1; tsh_pend_over(&w->pend); }
+    if (seen) look(w, 0);
     return tsh_pend_has(&w->pend);
 }
 
@@ -243,7 +390,7 @@ int tsh_watch_fd(TshWatch *w) { return w->fd; }
 
 struct TshWatch { TshPend pend; HANDLE dir, ev; OVERLAPPED ov; int armed; char *root; DWORD buf[16384]; };
 
-/* a name that is a link (a junction, a symbolic link) whose real place is outside the grant, or
+/* A name that is a link (a junction, a symbolic link) whose real place is outside the grant, or
  * nowhere. OPEN denies it and a listing hides it, so a watch does not name it. `rel` as Windows gave it. */
 static int link_out(TshWatch *w, const char *rel)
 {

@@ -44,6 +44,8 @@ st_t:   ldc  r13, 0x140000000
         call ch_get64
         ldc  r16, 0xFFFFFFFF
         and  r1, r0, r16
+        call st_q
+        ld.64 r1, r15, 248              ; t_need
 st_q:   li   r2, 8
         jmp  ob
 ; st_pool: r14 a record: its pool's cursor, its initial bytes' address, their count.

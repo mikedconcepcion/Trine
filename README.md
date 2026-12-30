@@ -26,7 +26,7 @@ existing programs or code written in Python, JavaScript, C or Rust. It is not We
 - **It can be replayed.** Record a run, and later get the same run back, down to the time it read from the clock.
 - **It fits inside your program.** One C header to include, and no other libraries to install.
 
-This is version 1.1.0, the first public release.
+This is version 1.1.1.
 
 ## Build it
 
@@ -198,7 +198,8 @@ GitHub runs these tests on three systems after every change. Others may work, bu
 - **Old references are caught up to a point.** One kept while its block is freed 65,535 times, or its memory reset
   65,535 times, can match again (§3.1).
 - **One object holds at most 65,534 bytes.** Larger data is made of several.
-- **Native executables** that Trine builds need a processor with AVX2 and FMA, and do not check for them.
+- **Native executables** that Trine builds need a processor with AVX2 and FMA if the program uses the block
+  instructions. On one without them they say so and stop.
 
 ## Help
 

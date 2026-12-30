@@ -14,6 +14,39 @@ static void efix_put(Emit *e, size_t *efix, int *nefix)
     efix[(*nefix)++] = e->n;
 }
 
+/* The region's other three lists, bounded as its exits are. Each is called where a jump's opcode was
+ * just emitted: it notes the jump's place and emits the four bytes that are filled in later. bfix: a jump to a place
+ * in the region, one a word at most; cfix: a jump to the region's one chain, the same; cold: a budget check's way out,
+ * two a word at most. A full list takes no more and marks the compile (e->over), and the program runs interpreted. No
+ * program is known that fills one; before 1.1.1 the appends wrote without looking. */
+static int jfix_room(Emit *e, int n, int cap)
+{
+#ifndef TRINE_JIT_CTL_LISTS_OPEN    /* CONTROL ONLY when defined: the appends unchecked, as before */
+    if (n >= cap) { e->over = 1; return 0; }
+#else
+    (void)e; (void)n; (void)cap;
+#endif
+    return 1;
+}
+
+void bfix_put(Emit *e, Fix *bfix, int *nbfix, uint32_t target, int back)
+{
+    if (jfix_room(e, *nbfix, e->jcap)) bfix[(*nbfix)++] = (Fix){ .at = e->n, .target = target, .back = back };
+    e32(e, 0);
+}
+
+void cfix_put(Emit *e, size_t *cfix, int *ncfix)
+{
+    if (jfix_room(e, *ncfix, e->jcap)) cfix[(*ncfix)++] = e->n;
+    e32(e, 0);
+}
+
+void cold_put(Emit *e, Cold *cold, int *ncold, uint32_t pc)
+{
+    if (jfix_room(e, *ncold, 2 * e->jcap)) cold[(*ncold)++] = (Cold){ .at = e->n, .pc = pc, .ra = e->ra };
+    e32(e, 0);
+}
+
 /* leave the region: set the resume pc and jump to the epilogue */
 void exit_to(Emit *e, uint32_t pc, size_t *fix, int *nfix)
 {
@@ -41,7 +74,7 @@ void branch_out(Emit *e, uint32_t pc, size_t *efix, int *nefix, size_t *cfix, in
 #endif
 #ifdef TRINE_JIT_ONE_CHAIN
     (void)efix; (void)nefix;
-    e8(e,0xE9); cfix[(*ncfix)++] = e->n; e32(e,0); /* jmp chain     */
+    e8(e,0xE9); cfix_put(e, cfix, ncfix);         /* jmp chain     */
 #else
     (void)cfix; (void)ncfix;
     emit_chain(e, efix, nefix);                    /* its own copy */
@@ -131,9 +164,7 @@ void budget_check(Emit *e, uint32_t len, uint32_t pc, Cold *cold, int *ncold)
     (void)e; (void)len; (void)pc; (void)cold; (void)ncold; return;
 #endif
     e8(e,0x49); e8(e,0x81); e8(e,0xFF); e32(e,(uint32_t)-(int32_t)len); /* cmp r15,-len */
-    e8(e,0x0F); e8(e,0x8F); cold[*ncold].at = e->n; e32(e,0);           /* jg  cold exit */
-    cold[*ncold].ra = e->ra;
-    cold[(*ncold)++].pc = pc;
+    e8(e,0x0F); e8(e,0x8F); cold_put(e, cold, ncold, pc);               /* jg  cold exit */
 }
 
 /* The exits, after the body: each lands here and leaves at its pc. */

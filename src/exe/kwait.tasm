@@ -1,11 +1,13 @@
-; src/exe/kwait.tasm: K's WAIT (SPEC 11.11), as host/serve.c does it: the arguments, a first pass over the
-; list in its order (standard input not granted is DENIED, a handle that cannot be waited on BAD_HANDLE), then
-; the first ready position, or the list's length once the timeout passes, sleeping between looks on what can
-; wake it. Joined after khost.tasm in K with requests when the program waits or watches (with knofile.tasm)
-; and in K with files (with kwatch.tasm); each says when a slot is ready (kwslot) and what wakes it
-; (kwslotev). On Linux, poll. Registers: r13 the list's length, r14 the timeout, r32 a position, r33 its
-; handle, r34 the deadline (or -1), r35 the time left (or -1); kwstdin r36; kwsleep r36-r39. kwslot and
-; kwslotev keep r13, r14 and r32-r39.
+; src/exe/kwait.tasm: K's WAIT (SPEC 11.11), as host/serve.c does it: the arguments, a
+; first pass over the list in its order (standard input not granted is DENIED, a handle that cannot be waited on
+; BAD_HANDLE), then the first ready position, or the list's length once the timeout passes, sleeping between looks
+; on what can wake it. Joined after khost.tasm in K with requests when the program waits or watches (with
+; knofile.tasm) and in K with files (with kwatch.tasm); each says when a slot is ready (kwslot) and what wakes it
+; (kwslotev). Standard input on Windows: a pipe is looked at with PeekNamedPipe, every 10 ms while sleeping
+; (serve.c's way when it has no reader thread); a console is waited on; anything else is always ready. On Linux,
+; poll.
+; Registers: r13 the list's length, r14 the timeout, r32 a position, r33 its handle, r34 the deadline (or -1), r35
+; the time left (or -1); kwstdin r36; kwsleep r36-r39. kwslot and kwslotev keep r13, r14 and r32-r35.
 
 .data kw_hs
 .zero 512
@@ -169,7 +171,7 @@ kws_c:  mov  r2, r36                    ; a console; NUL and the like: at their 
         ldc  r16, 0xFFFFFFFF
         and  r17, r0, r16
         jnz  r17, kws_0                 ; nothing pending
-        ldd  r1, kw_in                  ; what is pending, 512 records at most
+        ldd  r1, kw_in                  ; (serve.c's console_ready): what is pending, 512 records at most
         call kad
         mov  r3, r0
         mov  r2, r36
@@ -272,7 +274,7 @@ kz_w:   lt   r17, r38, r13
         shl  r17, r38, r17
         ldx.64 r39, r16, r17
         jnz  r39, kz_h
-        li   r16, 10
+        li   r16, 10                    ; standard input: looked at again in 10 ms, a console too (its
                                         ; handle stays signalled while a key without its Enter is pending)
         ltu  r17, r16, r37
         jz   r17, kz_n
@@ -352,7 +354,7 @@ kzl_q:  ldd  r1, kw_ev
         li   r16, -4                    ; EINTR
         eq   r17, r0, r16
         jnz  r17, kzl_r
-        ldd  r16, kw_ev
+        ldd  r16, kw_ev                 ; poll failed: 10 ms, not a spin
         li   r17, 0
         st.64 r16, r17, 0
         ldc  r17, 10000000
